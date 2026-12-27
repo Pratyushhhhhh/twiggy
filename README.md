@@ -73,7 +73,7 @@ npm run eval:chat # longer chats: edits, swaps, Hinglish, injected restaurants
 ## Deploy
 
 1. Create a Neon Postgres database and copy the pooled connection string.
-2. Import this repository in Vercel and set `DATABASE_URL`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` and optionally `LLM_FALLBACK_MODEL`.
+2. Import this repository in Vercel and set `DATABASE_URL`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` and optionally the `LLM_FALLBACK_*` values from [.env.example](.env.example).
 3. Deploy. The build creates the tables and loads the dataset, and is safe to repeat.
 
 ## Evals

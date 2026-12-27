@@ -1,4 +1,4 @@
-/** A small streaming client for any OpenAI-compatible chat API (Gemini, Groq, OpenRouter). */
+/** A small streaming client for any OpenAI-compatible chat API (OpenAI, Gemini, Groq, OpenRouter). */
 import { TwiggyError } from "../errors";
 
 export type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string }; extra_content?: unknown };
@@ -22,6 +22,21 @@ function providers(): Provider[] {
 /** Replies are short. Without a cap, providers reserve budget for the longest possible answer. */
 const MAX_REPLY_TOKENS = 1500;
 
+/** The request body, with the few differences between providers. */
+export function requestBody(p: { baseUrl: string; model: string }, messages: Message[], tools: ToolSpec[]) {
+  const host = new URL(p.baseUrl).hostname;
+  // Gemini wants its thought signature back on every tool call. Others reject the field, and calls made by
+  // another model have none, so after a switch Gemini gets its documented placeholder.
+  const signature = { google: { thought_signature: "skip_thought_signature_validator" } };
+  const forProvider = messages.map((m) => (m.role === "assistant" && m.tool_calls
+    ? { ...m, tool_calls: m.tool_calls.map(({ extra_content, ...call }) => (host.endsWith("googleapis.com") ? { ...call, extra_content: extra_content ?? signature } : call)) }
+    : m));
+  const common = { model: p.model, messages: forProvider, tools, stream: true, stream_options: { include_usage: true } };
+  return host === "api.openai.com"
+    ? { ...common, max_completion_tokens: MAX_REPLY_TOKENS, reasoning_effort: "none" } // tools need "none" in this API
+    : { ...common, max_tokens: MAX_REPLY_TOKENS, temperature: 0.2 };
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Opens a stream, retrying rate limits and outages, then trying the fallback provider. */
@@ -33,7 +48,7 @@ async function open(messages: Message[], tools: ToolSpec[]) {
       const res = await fetch(`${p.baseUrl.replace(/\/$/, "")}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${p.key}` },
-        body: JSON.stringify({ model: p.model, messages, tools, temperature: 0.2, max_tokens: MAX_REPLY_TOKENS, stream: true, stream_options: { include_usage: true } }),
+        body: JSON.stringify(requestBody(p, messages, tools)),
         signal: AbortSignal.timeout(60_000),
       }).catch((e: Error) => e);
       if (res instanceof Response && res.ok && res.body) return { body: res.body, model: p.model };

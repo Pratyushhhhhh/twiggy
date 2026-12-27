@@ -2,6 +2,7 @@
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { chat, latestChat, startNewChat, type GenieEvent } from "@/lib/agent/genie";
+import { requestBody, type Message } from "@/lib/agent/llm";
 import { isClearYes, NOTHING_STATED, readConstraints } from "@/lib/agent/language";
 import type { User } from "@/lib/auth";
 import { listOrders, viewCart } from "@/lib/commerce";
@@ -45,6 +46,22 @@ describe("reading the user's words", () => {
   });
   it.each(["yes", "Yes, place the order", "ok go ahead", "haan kar do", "हाँ"])("is a yes: %s", (t) => expect(isClearYes(t)).toBe(true));
   it.each(["yes but make it two", "no", "yes?", "not yet", "ok my budget is 300", "ok add a dosa", "make it two", "haan lekin do kar do"])("is not a yes: %s", (t) => expect(isClearYes(t)).toBe(false));
+});
+
+describe("provider differences", () => {
+  const call = (extra?: object) => ({ id: "1", type: "function" as const, function: { name: "view_cart", arguments: "{}" }, ...(extra && { extra_content: extra }) });
+  const history: Message[] = [{ role: "user", content: "hi" }, { role: "assistant", content: "", tool_calls: [call(), call({ google: { thought_signature: "real" } })] }];
+  const sent = (baseUrl: string) => JSON.stringify(requestBody({ baseUrl, model: "m" }, history, []));
+  it("OpenAI gets its own parameters and no Gemini fields", () => {
+    const body = sent("https://api.openai.com/v1");
+    expect(body).toContain('"reasoning_effort":"none"');
+    expect(body).not.toMatch(/extra_content|"max_tokens"|temperature/);
+  });
+  it("Gemini gets a signature on every tool call, keeping real ones", () => {
+    const body = sent("https://generativelanguage.googleapis.com/v1beta/openai/");
+    expect(body).toContain("skip_thought_signature_validator");
+    expect(body).toContain('"thought_signature":"real"');
+  });
 });
 
 describe("chat guards", () => {
