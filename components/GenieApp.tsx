@@ -2,41 +2,18 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api, readEvents, rupees, type Cart, type Me, type Order } from "./api";
 import { CartPanel } from "./CartPanel";
-import { ConnectDialog, ProfileDialog } from "./Dialogs";
+import { ConnectDialog, OrdersDialog, ProfileDialog } from "./Dialogs";
+import { Icon } from "./Icon";
+import { describe, Message, type Entry, type Option } from "./Message";
 import { useVoice } from "./useVoice";
+import { Welcome } from "./Welcome";
 
-type Tool = { id: string; name: string; args: unknown; ok?: boolean; note?: string };
-type Preview = { items: Cart["items"]; total: number; eta_minutes: number; delivery_address: string; warnings: string[]; restaurant: { name: string } };
-type Entry = { role: "user" | "assistant" | "status"; text: string; tools?: Tool[]; preview?: Preview };
-
-const TOOL_LABELS: Record<string, string> = {
-  get_profile: "Checked your profile", search_restaurants: "Searched restaurants", get_menu: "Read the menu", add_to_cart: "Added to cart",
-  update_cart_item: "Updated the cart", view_cart: "Checked the cart", preview_order: "Prepared a preview", place_order: "Placed the order",
-  track_order: "Checked the order", cancel_order: "Cancelled the order", get_usual: "Looked up your usual",
-};
 const STATUS_TEXT: Record<string, string> = {
   ACCEPTED: "has accepted your order.", PREPARING: "is cooking your food.", OUT_FOR_DELIVERY: "has handed your food to the rider. It is on the way.", DELIVERED: "has delivered your order. Enjoy!",
 };
 
-function suggestions(hasOrders: boolean): string[] {
-  const hour = Number(new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata", hour: "numeric", hourCycle: "h23" }));
-  const byTime = hour < 11 ? ["Idli or dosa for breakfast", "Kuch halka nashta chahiye"] : hour < 16 ? ["A light lunch under 300", "Jaldi se thali mangwa do"]
-    : hour < 19 ? ["An evening chaat snack", "Kuch chatpata khana hai"] : ["Something spicy for dinner", "Dinner under 350 without dairy"];
-  return [...(hasOrders ? ["Order my usual"] : []), ...byTime, "A dessert under 150"];
-}
-
-/** One short line for the trace: what came back, in words. */
 /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
-function describe(name: string, ok: boolean, r: any): string {
-  if (!ok) return r.error?.message ?? "Failed";
-  if (name === "search_restaurants") {
-    const hidden = r.excluded_for_safety.allergen + r.excluded_for_safety.diet;
-    return `${r.total_matches} dishes match${hidden ? `, ${hidden} hidden for your diet or allergies` : ""}`;
-  }
-  if (name === "get_menu") return r.restaurant.name;
-  if (r.total !== undefined) return `Total ${rupees(r.total)}`;
-  return "";
-}
+const toOptions = (result: any): Option[] => result.restaurants.flatMap((r: any) => r.matching_dishes.slice(0, 2).map((d: any) => ({ ...d, restaurant: r.name })));
 
 export function GenieApp({ me, onProfileChange, onLogout }: { me: Me; onProfileChange: () => void; onLogout: () => void }) {
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -47,8 +24,11 @@ export function GenieApp({ me, onProfileChange, onLogout }: { me: Me; onProfileC
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [speakReplies, setSpeakReplies] = useState(false);
-  const [dialog, setDialog] = useState<"profile" | "connect" | null>(null);
+  const [dialog, setDialog] = useState<"profile" | "connect" | "orders" | null>(null);
+  const [cartOpen, setCartOpen] = useState(false);
+  const closeCart = useCallback(() => setCartOpen(false), []);
   const bottom = useRef<HTMLDivElement>(null);
+  const log = useRef<HTMLDivElement>(null);
   const voice = useVoice((text) => { setSpeakReplies(true); void ask(text, true); });
 
   const refresh = useCallback(async () => {
@@ -66,7 +46,15 @@ export function GenieApp({ me, onProfileChange, onLogout }: { me: Me; onProfileC
       setEntries((now) => (now.length ? now : r.messages));
     }, () => {});
   }, [refresh]);
-  useEffect(() => { void bottom.current?.scrollIntoView({ block: "end" }); }, [entries]);
+  // Order updates alone do not replace the welcome screen; the tracker already shows them.
+  const fresh = !entries.some((e) => e.role !== "status");
+  // Keep the latest question at the top, so a long answer is read from its start.
+  useEffect(() => {
+    if (fresh) return;
+    const questions = log.current!.querySelectorAll("article.user");
+    if (entries.at(-1)!.role === "status") void bottom.current?.scrollIntoView({ block: "end" });
+    else void questions[questions.length - 1]?.scrollIntoView({ block: "start" });
+  }, [entries, fresh]);
 
   // Friends add dishes to a shared cart from other devices.
   useEffect(() => {
@@ -96,6 +84,7 @@ export function GenieApp({ me, onProfileChange, onLogout }: { me: Me; onProfileC
   async function ask(text: string, aloud = speakReplies) {
     if (!text.trim() || busy) return;
     setBusy(true);
+    setCartOpen(false);
     setInput("");
     setEntries((all) => [...all, { role: "user", text }, { role: "assistant", text: "", tools: [] }]);
     const update = (change: (e: Entry) => Entry) => setEntries((all) => {
@@ -113,6 +102,8 @@ export function GenieApp({ me, onProfileChange, onLogout }: { me: Me; onProfileC
           update((m) => ({
             ...m, tools: m.tools?.map((t) => (t.id === e.id ? { ...t, ok: e.ok, note: describe(e.name, e.ok, e.result) } : t)),
             preview: e.name === "preview_order" && e.ok ? e.result : m.preview,
+            options: e.name === "search_restaurants" && e.ok && e.result.restaurants.length ? toOptions(e.result) : m.options,
+            confirmAgain: e.result.error?.code === "CONFIRM_AGAIN" ? e.result.error.total : m.confirmAgain,
           }));
           if (["add_to_cart", "update_cart_item"].includes(e.name) && e.ok) setCart(e.result);
           if (["place_order", "cancel_order"].includes(e.name) && e.ok) { setOrder(e.result); void refresh(); }
@@ -130,62 +121,44 @@ export function GenieApp({ me, onProfileChange, onLogout }: { me: Me; onProfileC
   }
 
   const newChat = () => { setEntries([]); setConversation(undefined); };
-  const lastPreview = entries.findLastIndex((e) => e.preview);
-  const awaitingYes = !busy && lastPreview === entries.length - 1 && lastPreview >= 0 && Boolean(cart?.items.length);
+  const count = cart?.items.reduce((n, i) => n + i.quantity, 0) ?? 0;
+  const logout = () => void api("/api/auth/logout", "POST").then(onLogout);
 
   return (
-    <div className="app">
+    <div className={`app ${fresh ? "fresh" : ""}`}>
       <header className="top">
         <p className="logo">twiggy</p>
-        <nav>
-          <button className="link" onClick={newChat} disabled={busy}>New chat</button>
-          <button className="link" onClick={() => setDialog("connect")}>Connect AI</button>
-          <button className="link" onClick={() => setDialog("profile")}>{me.name}</button>
-          <button className="link" onClick={() => void api("/api/auth/logout", "POST").then(onLogout)}>Log out</button>
+        <nav aria-label="Main">
+          {!fresh && <button onClick={newChat} disabled={busy}><Icon name="chat" /><span>New chat</span></button>}
+          <button onClick={() => setDialog("orders")}><Icon name="receipt" /><span>Orders</span></button>
+          <button onClick={() => setDialog("connect")}><Icon name="plug" /><span>Connect AI</span></button>
+          <button onClick={() => setDialog("profile")}><Icon name="user" /><span>{me.name}</span></button>
         </nav>
       </header>
       <main className="chat">
-        <div className="log" role="log" aria-live="polite" aria-busy={busy}>
-          {!entries.length && (
-            <div className="welcome">
-              <h1>What are you hungry for, {me.name.split(" ")[0]}?</h1>
-              <p>Delivering to {me.address}. Genie keeps to your {me.diet === "nonveg" ? "" : `${me.diet} `}diet{me.allergens.length ? ` and avoids ${me.allergens.join(", ").replace(/_/g, " ")}` : ""}.</p>
-              <div className="chips">{suggestions(hasOrders).map((s) => <button key={s} onClick={() => ask(s)}>{s}</button>)}</div>
-            </div>
-          )}
-          {entries.map((e, i) => (
-            <article key={i} className={e.role}>
-              {e.tools?.map((t) => (
-                <details key={t.id} className={`tool ${t.ok === undefined ? "running" : t.ok ? "ok" : "stopped"}`}>
-                  <summary>{t.ok === false ? `Stopped: ${t.name.replace(/_/g, " ")}` : t.ok ? TOOL_LABELS[t.name] ?? t.name : "Working…"}{t.note && <span> · {t.note}</span>}</summary>
-                  <code>{t.name} {JSON.stringify(t.args)}</code>
-                </details>
-              ))}
-              {e.text ? <p>{e.text}</p> : e.role === "assistant" && busy && i === entries.length - 1 && <p className="thinking">Thinking…</p>}
-              {e.preview && (
-                <div className="preview">
-                  <h3>{e.preview.restaurant.name}</h3>
-                  <ul>{e.preview.items.map((it) => <li key={`${it.dish_id}${it.added_by}`}><span>{it.quantity} × {it.name}</span><span>{rupees(it.line_total)}</span></li>)}</ul>
-                  <p className="total"><span>Total</span><b>{rupees(e.preview.total)}</b></p>
-                  <p className="hint">About {e.preview.eta_minutes} min to {e.preview.delivery_address}</p>
-                  {e.preview.warnings.map((w) => <p key={w} className="warn">{w}</p>)}
-                  {awaitingYes && i === lastPreview && <button className="primary" onClick={() => ask("Yes, place the order")}>Yes, place the order</button>}
-                </div>
-              )}
-            </article>
-          ))}
+        <div ref={log} className="log" role="log" aria-live="polite" aria-busy={busy}>
+          {fresh
+            ? <Welcome me={me} hasOrders={hasOrders} onAsk={ask} />
+            : entries.map((e, i) => <Message key={i} entry={e} thinking={busy && i === entries.length - 1} live={!busy && i === entries.length - 1} onAsk={ask} />)}
           <div ref={bottom} />
         </div>
+        {(count > 0 || (order && !finished)) && (
+          <button className="cart-bar" onClick={() => setCartOpen(true)}>
+            <Icon name="bag" />{count > 0 ? <><span>{count} {count === 1 ? "item" : "items"} · {rupees(cart!.total)}</span><b>View cart</b></> : <><span>{order!.restaurant_name}</span><b>Track order</b></>}
+          </button>
+        )}
         <form className="composer" onSubmit={(e: FormEvent) => { e.preventDefault(); void ask(input); }}>
-          <input value={input} onChange={(e) => setInput(e.target.value)} maxLength={1000} aria-label="Message Genie" placeholder={voice.listening ? "Listening…" : "Ask in English, Hindi or Hinglish"} />
-          {voice.supported && <button type="button" className={`secondary ${voice.listening ? "live" : ""}`} aria-pressed={voice.listening} onClick={voice.listen} disabled={busy}>{voice.listening ? "Stop" : "Speak"}</button>}
-          <button className="primary" disabled={busy || !input.trim()}>Send</button>
+          <input value={input} onChange={(e) => setInput(e.target.value)} maxLength={1000} aria-label="Message Genie" placeholder={voice.listening ? "Listening…" : "Kuch spicy, under 300…"} enterKeyHint="send" />
+          {voice.supported && <button type="button" className={`round ${voice.listening ? "live" : ""}`} aria-label={voice.listening ? "Stop listening" : "Speak your order"} aria-pressed={voice.listening} onClick={voice.listen} disabled={busy}><Icon name={voice.listening ? "stop" : "mic"} /></button>}
+          <button className="round send" aria-label="Send" disabled={busy || !input.trim()}><Icon name="send" /></button>
         </form>
         {speakReplies && <button className="link" onClick={() => { setSpeakReplies(false); speechSynthesis.cancel(); }}>Stop reading replies aloud</button>}
       </main>
-      <CartPanel cart={cart} order={order} onCart={setCart} onOrder={setOrder} />
-      {dialog === "profile" && <ProfileDialog me={me} onClose={() => setDialog(null)} onSaved={onProfileChange} />}
+      {cartOpen && <div className="scrim" onClick={closeCart} />}
+      <CartPanel cart={cart} order={order} open={cartOpen} busy={busy} onClose={closeCart} onCart={setCart} onOrder={setOrder} onCheckout={() => ask("Show me the bill for my cart")} />
+      {dialog === "profile" && <ProfileDialog me={me} onClose={() => setDialog(null)} onSaved={onProfileChange} onLogout={logout} />}
       {dialog === "connect" && <ConnectDialog onClose={() => setDialog(null)} />}
+      {dialog === "orders" && <OrdersDialog onClose={() => setDialog(null)} onAsk={ask} />}
     </div>
   );
 }

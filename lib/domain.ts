@@ -111,7 +111,7 @@ export function safetyViolation(profile: Profile, dish: DishFacts): Violation | 
   const contains = allergensOf(dish);
   const nameWords = dish.name.toLowerCase();
   const hits = profile.allergens.filter((a) => contains.has(a) || nameWords.includes(a.replace(/_/g, " ")));
-  if (hits.length) return { type: "allergen", reason: `${dish.name} contains ${hits.join(", ")}, which is in the user's allergen list.` };
+  if (hits.length) return { type: "allergen", reason: `${dish.name} contains ${hits.join(", ")}, which is on the allergy list.` };
 
   const dietOk =
     profile.diet === "nonveg" ||
@@ -120,7 +120,7 @@ export function safetyViolation(profile: Profile, dish: DishFacts): Violation | 
     (profile.diet === "jain" && dish.veg_type === "veg" && dish.jain_friendly);
   if (dietOk) return null;
   const kind = dish.veg_type === "veg" ? "not Jain-friendly" : dish.veg_type === "egg" ? "made with egg" : "non-vegetarian";
-  return { type: "diet", reason: `${dish.name} is ${kind}, but the user's diet is ${profile.diet}.` };
+  return { type: "diet", reason: `${dish.name} is ${kind}, but the diet is set to ${profile.diet}.` };
 }
 
 /** Allergens the dataset has no label for. We can only match these by dish name, so we say so. */

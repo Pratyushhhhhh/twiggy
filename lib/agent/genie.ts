@@ -19,7 +19,7 @@ type State = {
   turn: number;
   stated: Stated;
   /** The preview waiting for a yes, and the turn in which the user was shown it. */
-  pending: { confirmationId: string; turn: number } | null;
+  pending: { confirmationId: string; turn: number; /** Set when this is the second yes; holds the total. */ secondYesFor?: number } | null;
 };
 const NEW_STATE: State = { turn: 0, stated: NOTHING_STATED, pending: null };
 
@@ -143,7 +143,10 @@ export async function chat(user: User, text: string, conversationId: string | un
     if (name === "place_order") {
       const shownEarlier = state.pending && state.pending.turn < state.turn;
       if (!shownEarlier || !isClearYes(text)) {
-        return { ok: false, result: { error: { code: "NEEDS_USER_YES", message: "Not placed. The user has not clearly said yes to a preview they have seen. Make sure there is a current preview, then ask them to confirm." } } };
+        const message = state.pending
+          ? "Not placed. The user has not answered yet. Call no more tools: state the total and ask them to confirm."
+          : "Not placed. There is no preview the user has seen. Call preview_order, then ask them to confirm.";
+        return { ok: false, result: { error: { code: "NEEDS_USER_YES", message } } };
       }
       args = { confirmation_id: state.pending!.confirmationId }; // never trust a copied id
     }
@@ -155,10 +158,12 @@ export async function chat(user: User, text: string, conversationId: string | un
     } catch {
       result = { error: { code: "INVALID_INPUT", message: raw } }; // schema validation errors are plain text
     }
-    const error = result.error as { code: string; confirmation_id?: string } | undefined;
+    const error = result.error as { code: string; confirmation_id?: string; total?: number } | undefined;
 
-    if (name === "preview_order" && !res.isError) state.pending = { confirmationId: result.confirmation_id as string, turn: state.turn };
-    if (error?.code === "CONFIRM_AGAIN") state.pending = { confirmationId: error.confirmation_id!, turn: state.turn };
+    // Looking at the same cart again must not undo a first yes, or a large order could never be confirmed.
+    const awaitingSecondYes = state.pending?.secondYesFor !== undefined && state.pending.secondYesFor === result.total;
+    if (name === "preview_order" && !res.isError && !awaitingSecondYes) state.pending = { confirmationId: result.confirmation_id as string, turn: state.turn };
+    if (error?.code === "CONFIRM_AGAIN") state.pending = { confirmationId: error.confirmation_id!, turn: state.turn, secondYesFor: error.total };
     else if (name === "place_order") {
       state.pending = null;
       if (!res.isError) state.stated = { ...state.stated, diet: null, hardCap: null }; // the next order starts fresh; allergies stay

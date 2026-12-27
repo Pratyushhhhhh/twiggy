@@ -176,6 +176,12 @@ describe("search", () => {
       expect(d.spice_level).toBeGreaterThanOrEqual(4);
     }
   });
+  it("explains when nothing in the city is cheap enough, with the real lowest price", async () => {
+    const call = await connect({ diet: "veg", allergens: ["tree_nut"], city: "Hyderabad" });
+    const r = await call("search_restaurants", { cuisine: "Desserts", max_price: 150 });
+    expect(r.restaurants).toEqual([]);
+    expect(r.note).toMatch(/Restaurants are open in Hyderabad.*cheapest is ₹184/);
+  });
   it("explains when everything is hidden for safety", async () => {
     const call = await connect({ diet: "nonveg", allergens: ["shellfish"], city: "Chennai" });
     const r = await call("search_restaurants", { query: "prawn curry" });

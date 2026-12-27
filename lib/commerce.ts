@@ -96,8 +96,18 @@ export async function searchRestaurants(user: Shopper, f: SearchFilters) {
     note = excluded.allergen + excluded.diet
       ? "Matching dishes exist, but every one conflicts with this user's allergens or diet. Say so and offer a different dish."
       : "Nothing matches. Relax a filter or ask the user what to change. Do not invent results.";
+    const cheapest = maxPrice === null ? null : await cheapestSafePrice(user);
+    if (cheapest !== null && cheapest > maxPrice!) {
+      note = `Restaurants are open in ${user.city}, but no dish that suits this user costs ₹${maxPrice} or less. The cheapest is ₹${cheapest}. Tell the user exactly this and ask if they want to raise the limit. Do not search again.`;
+    }
   } else if (f.query && !exact) note = `No exact match for "${f.query}". These are only partial matches: tell the user.`;
   return { city: user.city, max_price_applied: maxPrice, total_matches: safe.length, excluded_for_safety: excluded, note, restaurants: results };
+}
+
+/** What the user could spend at the very least right now, so "nothing under ₹150" can be explained honestly. */
+async function cheapestSafePrice(user: Shopper): Promise<number | null> {
+  const dishes = await query<Dish>("SELECT d.* FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id WHERE r.city = $1 AND r.is_open ORDER BY d.price", [user.city]);
+  return dishes.find((d) => !safetyViolation(user, d))?.price ?? null;
 }
 
 export async function getMenu(user: Shopper, restaurantId: string) {
@@ -189,7 +199,7 @@ async function changeItem(user: Shopper, input: { dish_id: string; quantity: num
       const total = others.reduce((s, i) => s + i.price * i.quantity, 0) + dish.price * quantity;
       // Reducing a quantity is always allowed, even if the cart is still above the cap.
       if (user.hardCap && total > user.hardCap && quantity > current) {
-        throw new TwiggyError("OVER_STATED_LIMIT", `That would make the cart ₹${total}, above the ₹${user.hardCap} limit the user just gave. Choose something cheaper or ask the user to raise it.`, { total }, 422);
+        throw new TwiggyError("OVER_STATED_LIMIT", `That would make the cart ₹${total}, above the ₹${user.hardCap} limit set in this chat. Choose something cheaper, or raise the limit.`, { total }, 422);
       }
       await db.query("UPDATE carts SET restaurant_id = $2 WHERE user_id = $1", [user.id, restaurant.id]);
     }
@@ -242,8 +252,8 @@ export async function previewOrder(user: Shopper) {
     throw new TwiggyError("OVER_STATED_LIMIT", `The cart is ₹${cart.total}, above the ₹${user.hardCap} limit the user gave. Reduce it or ask the user to raise the limit.`, {}, 422);
   }
   const warnings: string[] = [];
-  if (cart.total > HIGH_VALUE_LIMIT) warnings.push(`This order is above ₹${HIGH_VALUE_LIMIT}. The user will be asked to confirm twice.`);
-  if (user.budget && cart.total > user.budget) warnings.push(`This is ₹${cart.total - user.budget} over the user's ₹${user.budget} budget. The user will be asked to confirm twice.`);
+  if (cart.total > HIGH_VALUE_LIMIT) warnings.push(`This order is above ₹${HIGH_VALUE_LIMIT}. It needs a second confirmation.`);
+  if (user.budget && cart.total > user.budget) warnings.push(`This is ₹${cart.total - user.budget} over the ₹${user.budget} budget. It needs a second confirmation.`);
   const unknown = unverifiableAllergens(user.allergens);
   if (unknown.length) warnings.push(`Restaurants do not label ${unknown.join(", ")}. Only dish names could be checked.`);
 

@@ -1,6 +1,7 @@
 "use client";
 import { use, useCallback, useEffect, useState } from "react";
 import { api, rupees } from "@/components/api";
+import { DishArt, Thali } from "@/components/DishArt";
 
 type Group = {
   host: string; restaurant: string; total: number;
@@ -28,24 +29,38 @@ export default function GroupPage({ params }: { params: Promise<{ code: string }
 
   return (
     <main className="group">
-      <p className="logo">twiggy</p>
-      {error && <p className="error" role="alert">{error}</p>}
+      <header>
+        <div>
+          <p className="logo">twiggy</p>
+          <h1>{group ? `${group.host} is ordering from ${group.restaurant}` : "Group order"}</h1>
+          {group && <p>Add what you want. {group.host} checks the cart and places the order. Every dish here is safe for {group.host}’s diet and allergies.</p>}
+          {!group && !error && <p aria-busy="true">Loading the menu…</p>}
+        </div>
+        <Thali />
+      </header>
       {group && (
-        <>
-          <h1>Order with {group.host} from {group.restaurant}</h1>
-          <p>Add what you want. {group.host} reviews the cart and places the order. Only dishes that are safe for {group.host}’s diet and allergies are listed.</p>
-          <label>Your name<input value={name} maxLength={20} onChange={(e) => setName(e.target.value)} /></label>
-          <section className="card">
-            <h2>In the cart · {rupees(group.total)}</h2>
-            <ul className="items">{group.items.map((i) => <li key={`${i.dish_id}${i.added_by}`}><span>{i.quantity} × {i.name} <small>for {i.added_by ?? group.host}</small></span><b>{rupees(i.line_total)}</b></li>)}</ul>
+        <div className="group-body">
+          <section>
+            <label>Your name<input value={name} maxLength={20} autoComplete="given-name" onChange={(e) => setName(e.target.value)} /></label>
+            {error && <p className="error" role="alert">{error}</p>}
+            <ul className="menu">
+              {group.dishes.map((d) => (
+                <li key={d.dish_id}>
+                  <DishArt name={d.name} size={72} />
+                  <div><b>{d.name}</b><small>Spice {d.spice_level} of 5 · rated {d.rating}</small><span>{rupees(d.price)}</span></div>
+                  <button className="secondary" aria-label={`Add ${d.name}`} onClick={() => add(d.dish_id)}>Add</button>
+                </li>
+              ))}
+            </ul>
           </section>
-          <ul className="items">
-            {group.dishes.map((d) => (
-              <li key={d.dish_id}><span><span className={`mark ${d.veg_type}`} role="img" aria-label={d.veg_type} />{d.name} <small>{rupees(d.price)} · spice {d.spice_level}/5</small></span><button className="secondary" onClick={() => add(d.dish_id)}>Add</button></li>
-            ))}
-          </ul>
-        </>
+          <section className="shared" aria-live="polite">
+            <h2>In the cart</h2>
+            <ul className="items">{group.items.map((i) => <li key={`${i.dish_id}${i.added_by}`}><DishArt name={i.name} size={44} /><div><p>{i.quantity} × {i.name}</p><small>for {i.added_by ?? group.host}</small></div><b>{rupees(i.line_total)}</b></li>)}</ul>
+            <p className="total"><span>Total so far</span><b>{rupees(group.total)}</b></p>
+          </section>
+        </div>
       )}
+      {!group && error && <p className="error" role="alert">{error}</p>}
     </main>
   );
 }

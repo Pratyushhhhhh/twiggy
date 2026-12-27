@@ -97,6 +97,20 @@ describe("chat guards", () => {
     await say("yes", [place], id);
     expect(await listOrders(user)).toHaveLength(1);
   });
+  it("previewing again while waiting for the second yes does not start over", async () => {
+    const { id } = await say("ten dosas", [{ call: ["add_to_cart", { dish_id: "D0001", quantity: 10 }] }, preview]);
+    await say("yes", [place, place, preview], id);
+    expect(await listOrders(user)).toEqual([]);
+    expect((await say("yes", [place], id)).errors).toEqual([]);
+    expect(await listOrders(user)).toHaveLength(1);
+  });
+  it("a changed cart needs two new yes messages", async () => {
+    const { id } = await say("ten dosas", [{ call: ["add_to_cart", { dish_id: "D0001", quantity: 10 }] }, preview]);
+    await say("yes", [place], id);
+    await say("make it twelve", [{ call: ["update_cart_item", { dish_id: "D0001", quantity: 12 }] }, preview], id);
+    expect((await say("yes", [place], id)).errors).toEqual(["CONFIRM_AGAIN"]);
+    expect(await listOrders(user)).toEqual([]);
+  });
   it("enforces an allergy and a price limit mentioned only in the chat", async () => {
     const r = await say("no gluten, under 300", [{ call: ["add_to_cart", { dish_id: "D0003" }] }, add]);
     expect(r.errors).toEqual(["ALLERGEN_BLOCKED", "OVER_STATED_LIMIT"]);
