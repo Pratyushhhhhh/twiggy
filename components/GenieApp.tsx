@@ -125,10 +125,11 @@ export function GenieApp({ me, onProfileChange, onLogout }: { me: Me; onProfileC
 
   async function newChat() {
     setBusy(true);
+    setEntries([]); // clear at once, so a slow network never makes the button look stuck
+    setInput("");
+    setCart(null);
     try {
       const { conversation_id } = await api<{ conversation_id: string }>("/api/chat", "DELETE");
-      setEntries([]);
-      setInput("");
       setConversation(conversation_id);
       await refresh();
     } catch (e) {

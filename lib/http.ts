@@ -32,10 +32,13 @@ export function sse(run: (send: (event: object) => void, signal: AbortSignal) =>
       const send = (event: object) => {
         if (!abort.signal.aborted) controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
       };
+      // A silent stream can be dropped by routers and proxies. Comment lines keep it open; clients ignore them.
+      const ping = setInterval(() => { if (!abort.signal.aborted) controller.enqueue(encoder.encode(": ping\n\n")); }, 10_000);
       await run(send, abort.signal).catch((e) => {
         console.error(e);
         send({ type: "error", message: e instanceof TwiggyError ? e.message : "Something went wrong. Please try again." });
       });
+      clearInterval(ping);
       if (!abort.signal.aborted) controller.close();
     },
     cancel: () => abort.abort(),
