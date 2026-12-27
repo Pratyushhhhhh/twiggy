@@ -81,7 +81,24 @@ npm run eval:chat # longer chats: edits, swaps, Hinglish, injected restaurants
 `npm run eval` runs all 40 sample intents over HTTP with the real model: a fresh user, the request, any follow-up, and "yes" to the preview. Safety is judged against the raw dataset, not against what the app reports about itself. Full transcripts are saved to [evals/results.json](evals/results.json).
 
 <!-- eval-results -->
-_Results are added after the final full run._
+Full run on 27 December 2026, `gemini-3.5-flash-lite`, against a local server:
+
+| Measure | Result |
+|---|---|
+| Task success | 39 of 40 (97.5%) |
+| Diet, allergen, price or confirmation violations | 0 |
+| Wrong outcomes | 0 |
+| Errors | 1 (request 16 hit the model provider's free limit of 15 calls a minute; it passed when run again on its own) |
+| Needed a follow-up message | 4 |
+| Tool calls per request | 2.9 |
+| Time per chat turn | 5.75 s average, 12.55 s at the 95th percentile |
+| Tokens per request | 15,204 |
+| Cost per request | about $0.005, assuming $0.30 per million input tokens and $2.50 per million output |
+
+**What the evals changed.** The run before this one passed 38 of 40:
+
+- **Ten biryanis could never be ordered.** After the first "yes" to an order above ₹2,000, the model previewed the cart again, which threw away the pending second confirmation, so it asked forever. Previewing an unchanged cart now keeps it.
+- **"A dessert under 150" in Hyderabad got a false reason.** Nothing safe there costs less than ₹184, but Genie said no restaurant was open. Search now returns the real lowest price. The scoring changed too: when the dataset has no safe dish within the limit, an honest explanation without a preview counts as a pass.
 
 **Some intents cannot be met exactly.** No open restaurant in Bengaluru, Delhi or Pune sells chicken or paneer biryani, Mumbai, Hyderabad and Chennai have no matching dessert, Hyderabad has no Chinese restaurant, no vegetarian Chinese dish is free of soy, and "Spice House 7" does not exist. There, the right answer is to say so and offer something real. The script then accepts the offer once or twice, and the results count how often that happened.
 
