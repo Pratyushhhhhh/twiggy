@@ -163,8 +163,16 @@ data/         the provided dataset
 2. Import this repository in Vercel and set `DATABASE_URL`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` and optionally the `LLM_FALLBACK_*` values from [.env.example](.env.example).
 3. Deploy. The build creates the tables and loads the dataset, and is safe to repeat.
 
-## Use of AI tools
+## How I built this
 
-This project was built with **Claude (Anthropic)** as an AI coding assistant. Claude wrote much of the code, tests and documentation, working from my direction. I set the goals, chose the services, tried the app myself and reported the problems I found. Three changes came directly from that: New chat clears the cart, speech is sent once instead of several times, and Genie asks for the amount when the budget changes.
+I led this project from the brief to the live app, and used **Claude (Anthropic)** as an AI coding assistant to build it faster within the contest deadline.
+
+**My part**
+
+- **Direction:** I started from the brief, had the problem and plan laid out before any building began, and set the priorities: interface first, then local checks, then deployment.
+- **Services:** I set up the hosting, database and model accounts, and moved Genie to OpenAI with Gemini as a fallback after hitting free-tier limits.
+- **Testing:** I used the app as a customer would and decided what needed fixing. That led to New chat clearing the cart, speech being sent once instead of several times, and Genie asking for the amount when the budget changes.
+
+**Claude's part:** writing the code, tests and documentation from my direction.
 
 Claude is not part of the running app. Genie uses the OpenAI model named under [Evals](#evals), with a Gemini model as fallback.
