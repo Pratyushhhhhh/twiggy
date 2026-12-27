@@ -35,7 +35,7 @@ describe("reading the user's words", () => {
 });
 
 describe("chat guards", () => {
-  type Step = { text?: string; call?: [string, object] };
+  type Step = { text?: string; call?: [string, object]; fail?: true };
   let script: Step[] = [];
   let server: Server;
   let user: User;
@@ -43,6 +43,7 @@ describe("chat guards", () => {
   beforeAll(async () => {
     server = createServer((_req, res) => {
       const step = script.shift() ?? { text: "ok" };
+      if (step.fail) return void res.writeHead(402).end("no credit");
       const delta = step.call
         ? { tool_calls: [{ index: 0, id: `c${Math.random()}`, function: { name: step.call[0], arguments: JSON.stringify(step.call[1]) } }] }
         : { content: step.text };
@@ -64,7 +65,8 @@ describe("chat guards", () => {
     await chat(user, text, id, (e) => events.push(e));
     const done = events.find((e) => e.type === "done") as Extract<GenieEvent, { type: "done" }>;
     const errors = events.flatMap((e) => (e.type === "tool_end" && !e.ok ? [(e.result as { error: { code: string } }).error.code] : []));
-    return { id: done.conversation_id, errors };
+    const reply = events.map((e) => (e.type === "text" ? e.delta : "")).join("");
+    return { id: done.conversation_id, errors, reply };
   }
   const add: Step = { call: ["add_to_cart", { dish_id: "D0001" }] };
   const preview: Step = { call: ["preview_order", {}] };
@@ -79,6 +81,13 @@ describe("chat guards", () => {
     const { id } = await say("a dosa", [add, preview]);
     expect((await say("yes but make it two", [place], id)).errors).toEqual(["NEEDS_USER_YES"]);
     expect((await say("yes", [place], id)).errors).toEqual([]);
+    expect(await listOrders(user)).toHaveLength(1);
+  });
+  it("tells the truth when the model fails right after a tool ran", async () => {
+    const first = await say("a dosa", [add, preview, { fail: true }]);
+    expect(first.reply).toMatch(/Shall I place this order/);
+    const second = await say("yes", [place, { fail: true }], first.id);
+    expect(second.reply).toMatch(/is placed/);
     expect(await listOrders(user)).toHaveLength(1);
   });
   it("needs two separate yes messages above 2000", async () => {

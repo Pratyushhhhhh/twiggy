@@ -58,6 +58,10 @@ export async function complete(messages: Message[], tools: ToolSpec[], onText: (
 
   /* eslint-disable-next-line @typescript-eslint/no-explicit-any */
   const handle = (chunk: any) => {
+    if (chunk.error) { // some providers report a failure inside a 200 response
+      console.error(`LLM ${model} failed mid-stream:`, JSON.stringify(chunk.error).slice(0, 500));
+      throw new TwiggyError("LLM_BUSY", "Genie was interrupted. Please try again.", {}, 503);
+    }
     if (chunk.usage) Object.assign(usage, { input: chunk.usage.prompt_tokens ?? 0, output: chunk.usage.completion_tokens ?? 0 });
     const delta = chunk.choices?.[0]?.delta;
     if (delta?.content) {

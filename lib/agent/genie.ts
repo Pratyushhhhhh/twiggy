@@ -37,7 +37,7 @@ function systemPrompt(user: Shopper, cart: CartView, state: State): string {
 
 THE USER: ${user.name}, ${user.city}. Diet: ${user.diet}. Allergens: ${user.allergens.join(", ") || "none"}. Default budget: ${user.budget ? `₹${user.budget}` : "not set"}.${user.hardCap ? ` Limit stated in this chat: ₹${user.hardCap} in total.` : ""}
 NOW: ${now} in India.
-CART: ${cart.items.length ? JSON.stringify({ restaurant: cart.restaurant?.name, items: cart.items.map((i) => ({ dish_id: i.dish_id, name: i.name, quantity: i.quantity, unit_price: i.unit_price, spice_level: i.spice_level })), total: cart.total }) : "empty"}
+CART: ${cart.items.length ? JSON.stringify({ restaurant: cart.restaurant?.name, items: cart.items.map((i) => ({ dish_id: i.dish_id, name: i.name, quantity: i.quantity, unit_price: i.unit_price, spice_level: i.spice_level, added_by: i.added_by ?? undefined })), total: cart.total }) : "empty"}
 PREVIEW WAITING FOR A YES: ${state.pending ? "yes" : "no"}
 
 ASK OR ACT
@@ -93,6 +93,15 @@ export async function latestChat(user: User) {
 
 // ---------- The loop ----------
 
+/** If the model fails after tools already ran, say what really happened instead of "try again". */
+function summaryWithoutModel(name: string, ok: boolean, r: Record<string, unknown>): string {
+  if (name === "place_order" && ok) return `Your order from ${r.restaurant_name} is placed. The total is ₹${r.total}.`;
+  if (name === "cancel_order" && ok) return "Your order is cancelled.";
+  if (name === "preview_order" && ok) return `Here is your cart. The total is ₹${r.total}. Shall I place this order?`;
+  if ((r.error as { code?: string } | undefined)?.code === "CONFIRM_AGAIN") return `Not placed yet. The total is ₹${(r.error as { total: number }).total}, above your limit. Do you still want to order?`;
+  return "I was interrupted before I could finish. No order was placed by this message. Please say that again.";
+}
+
 /** Keeps only the JSON Schema keywords every provider accepts. */
 function simplifySchema(schema: unknown): unknown {
   if (Array.isArray(schema)) return schema.map(simplifySchema);
@@ -126,6 +135,7 @@ export async function chat(user: User, text: string, conversationId: string | un
   const messages = [...convo.messages, { role: "user", content: text } as Message];
   const usage: Usage = { input: 0, output: 0 };
   let toolCount = 0;
+  let lastTool: { name: string; ok: boolean; result: Record<string, unknown> } | null = null;
   let model = "";
 
   /** Runs one tool. place_order passes only if this very message is a clear yes to an earlier preview. */
@@ -160,7 +170,17 @@ export async function chat(user: User, text: string, conversationId: string | un
   try {
     for (let step = 0; step < MAX_STEPS; step++) {
       const lastStep = step === MAX_STEPS - 1;
-      const reply = await complete([system, ...recent(messages)], tools, (delta) => send({ type: "text", delta }));
+      const reply = await complete([system, ...recent(messages)], tools, (delta) => send({ type: "text", delta })).catch((e) => {
+        if (!lastTool) throw e;
+        console.error(e);
+        return null;
+      });
+      if (!reply) {
+        const content = summaryWithoutModel(lastTool!.name, lastTool!.ok, lastTool!.result);
+        send({ type: "text", delta: content });
+        messages.push({ role: "assistant", content });
+        break;
+      }
       usage.input += reply.usage.input;
       usage.output += reply.usage.output;
       model = reply.model;
@@ -177,6 +197,8 @@ export async function chat(user: User, text: string, conversationId: string | un
         send({ type: "tool_start", id: call.id, name: call.function.name, args });
         const { ok, result } = await runTool(call.function.name, args);
         toolCount++;
+        // An order placed in this turn stays the headline, whatever ran after it.
+        if (!(lastTool?.name === "place_order" && lastTool.ok)) lastTool = { name: call.function.name, ok, result };
         send({ type: "tool_end", id: call.id, name: call.function.name, ok, result });
         messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
       }

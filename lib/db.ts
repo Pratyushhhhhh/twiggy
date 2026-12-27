@@ -71,7 +71,8 @@ const store = globalThis as unknown as { twiggyDb?: Promise<Db> };
 
 export function db(): Promise<Db> {
   if (!store.twiggyDb) {
-    const url = process.env.DATABASE_URL;
+    // `next dev` never touches the deployed database, even when .env.local holds its address.
+    const url = process.env.NODE_ENV === "development" ? process.env.DEV_DATABASE_URL : process.env.DATABASE_URL;
     if (!url && process.env.VERCEL) throw new Error("DATABASE_URL is not set");
     store.twiggyDb = url ? openPostgres(url) : openEmbedded();
     store.twiggyDb.catch(() => (store.twiggyDb = undefined));

@@ -55,7 +55,7 @@ Each call creates a new user with that profile. `diet` is `veg`, `jain`, `eggeta
 
 ## Run it locally
 
-Needs Node 20.9 or later. No database install: without `DATABASE_URL` it uses an embedded Postgres (PGlite) and seeds itself.
+Needs Node 20.9 or later. No database install: `npm run dev` uses an embedded Postgres (PGlite) that seeds itself, and never touches the deployed database. Set `DEV_DATABASE_URL` to use another one.
 
 ```bash
 npm install

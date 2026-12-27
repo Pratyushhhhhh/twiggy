@@ -155,6 +155,13 @@ describe("guardrails", () => {
   });
 });
 
+it("the host can change a dish a friend added", async () => {
+  const call = await connect(anyone);
+  await call("add_to_cart", { dish_id: "D0001" });
+  await query("INSERT INTO cart_items SELECT user_id, dish_id, 'Asha', 1 FROM cart_items WHERE user_id = (SELECT id FROM users ORDER BY created_at DESC LIMIT 1)");
+  expect((await call("update_cart_item", { dish_id: "D0001", quantity: 0, added_by: "Asha" })).items).toHaveLength(1);
+});
+
 describe("search", () => {
   it("applies filters and safety", async () => {
     const call = await connect({ diet: "veg", allergens: ["peanut"], city: "Bengaluru" });

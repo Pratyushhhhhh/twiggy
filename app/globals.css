@@ -72,7 +72,7 @@ article > p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .order .reached::before { background: var(--leaf); border-color: var(--leaf); }
 .order [aria-current] { font-weight: 600; }
 .items li { padding: 0.7rem 0; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; gap: 0.6rem; }
-.side .items li { display: grid; }
+.side .items li { display: grid; justify-content: stretch; align-items: start; }
 .qty { display: flex; align-items: center; gap: 0.6rem; }
 .qty button { border: 1px solid var(--line); width: 40px; }
 .qty b { margin-left: auto; }
