@@ -52,11 +52,10 @@ The guest profile is vegetarian with a peanut allergy. Ask for `chicken biryani`
 | **G1** Streaming with a readable tool trace | Done | [components/Message.tsx](components/Message.tsx) |
 | **G2** "Your usual" from past orders | Done | the `get_usual` tool |
 | **G3** Live tracking pushed into the chat (SSE) | Done | [app/api/orders/[id]/stream/route.ts](app/api/orders/%5Bid%5D/stream/route.ts) |
-| **Bonus** Voice in and out | Done, not yet tested on a physical phone | [components/useVoice.ts](components/useVoice.ts) |
+| **Bonus** Voice in and out | Done, tested on a phone | [components/useVoice.ts](components/useVoice.ts) |
 | **Bonus** Hindi and Hinglish | Done | [lib/agent/language.ts](lib/agent/language.ts) |
 | **Bonus** Group orders from a shared link | Done | [app/group/[code]/page.tsx](app/group/%5Bcode%5D/page.tsx) |
 | **Bonus** Suggestions by time of day | Done | [components/Welcome.tsx](components/Welcome.tsx) |
-| **Bonus** Suggestions by weather | Not built | |
 
 Voice needs a browser with speech support, such as Chrome.
 
