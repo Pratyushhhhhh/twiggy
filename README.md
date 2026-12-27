@@ -39,21 +39,36 @@
 
 The guest profile is vegetarian with a peanut allergy. Ask for `chicken biryani` to see the diet rule hold.
 
-## Where to find each requirement
+## Feature status
 
-| Requirement | Where |
+| Feature | Status | Where |
+|---|---|---|
+| **M1** Accounts, profile, per-user data | Done | [lib/auth.ts](lib/auth.ts), [lib/schema.ts](lib/schema.ts) |
+| **M2** Search filters, delivery time, order lifecycle | Done | [lib/commerce.ts](lib/commerce.ts), [lib/domain.ts](lib/domain.ts) |
+| **M3** MCP server and confirmation ids | Done | [lib/mcp.ts](lib/mcp.ts), [app/mcp/route.ts](app/mcp/route.ts), [tests/mcp.test.ts](tests/mcp.test.ts) |
+| **M4** Multi-turn agent that asks, previews and waits for "yes" | Done | [lib/agent/genie.ts](lib/agent/genie.ts), [lib/agent/language.ts](lib/agent/language.ts) |
+| **M5** Guardrails in code | Done | `safetyViolation` in [lib/domain.ts](lib/domain.ts), enforced in [lib/commerce.ts](lib/commerce.ts) |
+| **M6** Evals | Done | [evals/run.ts](evals/run.ts), [evals/results.json](evals/results.json) |
+| **G1** Streaming with a readable tool trace | Done | [components/Message.tsx](components/Message.tsx) |
+| **G2** "Your usual" from past orders | Done | the `get_usual` tool |
+| **G3** Live tracking pushed into the chat (SSE) | Done | [app/api/orders/[id]/stream/route.ts](app/api/orders/%5Bid%5D/stream/route.ts) |
+| **Bonus** Voice in and out | Done, not yet tested on a physical phone | [components/useVoice.ts](components/useVoice.ts) |
+| **Bonus** Hindi and Hinglish | Done | [lib/agent/language.ts](lib/agent/language.ts) |
+| **Bonus** Group orders from a shared link | Done | [app/group/[code]/page.tsx](app/group/%5Bcode%5D/page.tsx) |
+| **Bonus** Suggestions by time of day | Done | [components/Welcome.tsx](components/Welcome.tsx) |
+| **Bonus** Suggestions by weather | Not built | |
+
+Voice needs a browser with speech support, such as Chrome.
+
+## Test logins
+
+There is no shared password to look after. Use whichever fits:
+
+| To test | Do this |
 |---|---|
-| **M1** Accounts, profile, per-user data | [lib/auth.ts](lib/auth.ts), [lib/schema.ts](lib/schema.ts) |
-| **M2** Search filters, delivery time, order lifecycle | [lib/commerce.ts](lib/commerce.ts), [lib/domain.ts](lib/domain.ts) |
-| **M3** MCP server and confirmation ids | [lib/mcp.ts](lib/mcp.ts), [app/mcp/route.ts](app/mcp/route.ts), [tests/mcp.test.ts](tests/mcp.test.ts) |
-| **M4** Multi-turn agent that asks, previews and waits for "yes" | [lib/agent/genie.ts](lib/agent/genie.ts), [lib/agent/language.ts](lib/agent/language.ts) |
-| **M5** Guardrails in code | `safetyViolation` in [lib/domain.ts](lib/domain.ts), enforced in [lib/commerce.ts](lib/commerce.ts) |
-| **M6** Evals | [evals/run.ts](evals/run.ts), [evals/results.json](evals/results.json) |
-| **G1** Streaming with a readable tool trace | [components/Message.tsx](components/Message.tsx) |
-| **G2** "Your usual" from past orders | the `get_usual` tool |
-| **G3** Live tracking pushed into the chat (SSE) | [app/api/orders/[id]/stream/route.ts](app/api/orders/%5Bid%5D/stream/route.ts) |
-
-**Bonus features:** voice in and out (in browsers with speech support, such as Chrome), Hindi and Hinglish, group orders from a shared link, and suggestions that change with the time of day.
+| The web app, at once | Open the live app and choose **Try it as a guest**: vegetarian, peanut allergy, ₹500 budget, Bengaluru |
+| Sign-up, log-in and profile | Create an account with any email address. No verification email is sent. |
+| The MCP server or API | Get a token for any diet, allergies, city and budget, as shown below |
 
 ## Get a test token
 
@@ -174,5 +189,17 @@ I led this project from the brief to the live app, and used **Claude (Anthropic)
 - **Testing:** I used the app as a customer would and decided what needed fixing. That led to New chat clearing the cart, speech being sent once instead of several times, and Genie asking for the amount when the budget changes.
 
 **Claude's part:** writing the code, tests and documentation from my direction.
+
+### AI usage log
+
+| Stage | What Claude did | What I did |
+|---|---|---|
+| Planning | Explained the brief and proposed a plan | Reviewed the plan and approved the start |
+| Backend, MCP server and agent | Wrote the code and tests | Chose the model provider and created the repository |
+| Interface | Designed and wrote the redesign | Asked for it to come before deployment |
+| Evals | Wrote the scripts, ran them and fixed the failures found | Supplied the model accounts |
+| Deployment | Wrote the setup steps and checked the live site | Set up Vercel, Neon and the keys, and deployed |
+| Fixes after testing | Found the causes and wrote the fixes | Found the cart, voice and budget problems by using the app |
+| Documentation | Wrote it | Directed what it should cover |
 
 Claude is not part of the running app. Genie uses the OpenAI model named under [Evals](#evals), with a Gemini model as fallback.
