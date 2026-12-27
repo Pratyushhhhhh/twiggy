@@ -43,6 +43,7 @@ PREVIEW WAITING FOR A YES: ${state.pending ? "yes" : "no"}
 ASK OR ACT
 - Act when the request names a dish, a cuisine, a meal or course, or a constraint such as spicy, light, Jain, gluten free or a price. Search, choose the best match yourself, add it and preview it. The preview is where the user corrects you, so do not ask about things you can choose.
 - Ask ONE short question, and call no tools, when there is nothing to act on: "something nice", "I'm hungry", or "make it two" / "swap it" while the cart is empty.
+- If they only want to see options ("give me all desserts", "what do you have", "list biryanis"), search and list them by name and price. Do not touch the cart; ask which one they want.
 - Diet and allergens are known. Never ask about them.
 
 ORDERING
@@ -112,9 +113,10 @@ function summaryWithoutModel(name: string, ok: boolean, r: Record<string, unknow
   return "I was interrupted before I could finish. No order was placed by this message. Please say that again.";
 }
 
+/** Added to the user's message for the model only. */
 const BUDGET_ANSWERED = `
 
-THIS MESSAGE only answers your question about the budget. Now do what the user asked for just before that question, within the new limit. If they asked to see options, search and list them by name and price, and leave the cart alone. Never change a quantity they did not ask to change.`;
+(Note from the app: this only answers your question about the budget. Now do what I asked for just before that question, within the new limit. If I asked to see options, search and list them by name and price, and leave the cart alone. Never change a quantity I did not ask to change.)`;
 
 /** Asked by code, because models tend to guess an amount and carry on. */
 function askForBudget(text: string, current: number | null): string {
@@ -160,8 +162,9 @@ export async function chat(user: User, text: string, conversationId: string | un
     type: "function", function: { name: t.name, description: t.description, parameters: simplifySchema(t.inputSchema) },
   }));
 
-  const system: Message = { role: "system", content: systemPrompt(shopper, await viewCart(shopper), state) + (answersBudget ? BUDGET_ANSWERED : "") };
-  const messages = [...convo.messages, { role: "user", content: text } as Message];
+  const system: Message = { role: "system", content: systemPrompt(shopper, await viewCart(shopper), state) };
+  const said: Message = { role: "user", content: text };
+  const messages: Message[] = [...convo.messages, said];
   const usage: Usage = { input: 0, output: 0 };
   let toolCount = 0;
   let lastTool: { name: string; ok: boolean; result: Record<string, unknown> } | null = null;
@@ -204,7 +207,7 @@ export async function chat(user: User, text: string, conversationId: string | un
   try {
     for (let step = 0; step < MAX_STEPS; step++) {
       const lastStep = step === MAX_STEPS - 1;
-      const reply = await complete([system, ...recent(messages)], tools, (delta) => send({ type: "text", delta })).catch((e) => {
+      const reply = await complete([system, ...recent(messages).map((m) => (m === said && answersBudget ? { ...said, content: text + BUDGET_ANSWERED } : m))], tools, (delta) => send({ type: "text", delta })).catch((e) => {
         if (!lastTool) throw e;
         console.error(e);
         return null;

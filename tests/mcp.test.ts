@@ -180,7 +180,15 @@ describe("search", () => {
     const call = await connect({ diet: "veg", allergens: ["tree_nut"], city: "Hyderabad" });
     const r = await call("search_restaurants", { cuisine: "Desserts", max_price: 150 });
     expect(r.restaurants).toEqual([]);
-    expect(r.note).toMatch(/Restaurants are open in Hyderabad.*cheapest is ₹184/);
+    expect(r.note).toMatch(/open in Hyderabad.*at any price.*cheapest dish of any kind for this user is ₹184/);
+  });
+  it("only suggests a higher limit when that would help", async () => {
+    const mumbai = await connect({ diet: "veg", allergens: [], city: "Mumbai" });
+    expect((await mumbai("search_restaurants", { cuisine: "Desserts", max_price: 150 })).note).toMatch(/raising the limit does not help/);
+    const pune = await connect({ diet: "veg", allergens: [], city: "Pune" });
+    const note = (await pune("search_restaurants", { query: "gulab jamun", max_price: 60 })).note;
+    const lowest = Math.min(...dishes.filter((d) => /gulab jamun/i.test(d.name) && restaurants.some((r) => r.id === d.restaurant_id && r.city === "Pune" && r.is_open)).map((d) => d.price));
+    expect(note).toContain(`The cheapest one in Pune that suits this user is ₹${lowest}`);
   });
   it("explains when everything is hidden for safety", async () => {
     const call = await connect({ diet: "nonveg", allergens: ["shellfish"], city: "Chennai" });

@@ -96,18 +96,26 @@ export async function searchRestaurants(user: Shopper, f: SearchFilters) {
     note = excluded.allergen + excluded.diet
       ? "Matching dishes exist, but every one conflicts with this user's allergens or diet. Say so and offer a different dish."
       : "Nothing matches. Relax a filter or ask the user what to change. Do not invent results.";
-    const cheapest = maxPrice === null ? null : await cheapestSafePrice(user);
-    if (cheapest !== null && cheapest > maxPrice!) {
-      note = `Restaurants are open in ${user.city}, but no dish that suits this user costs ₹${maxPrice} or less. The cheapest is ₹${cheapest}. Tell the user exactly this and ask if they want to raise the limit. Do not search again.`;
+    // Say whether more money would help, so the user is never asked to raise a limit for nothing.
+    if (maxPrice !== null && !(excluded.allergen + excluded.diet)) {
+      const cheapest = await cheapestSafePrice(user, f);
+      if (cheapest !== null && cheapest > maxPrice) {
+        note = `No match costs ₹${maxPrice} or less. The cheapest one in ${user.city} that suits this user is ₹${cheapest}. Tell the user exactly this and ask if they want to raise the limit. Do not search again.`;
+      } else {
+        const anything = await cheapestSafePrice(user, {});
+        note = `Restaurants are open in ${user.city}, but none has this at any price, so raising the limit does not help. Do not ask for a new limit. Say so and offer something else${anything !== null && anything > maxPrice ? `; the cheapest dish of any kind for this user is ₹${anything}` : " you find with another search"}.`;
+      }
     }
   } else if (f.query && !exact) note = `No exact match for "${f.query}". These are only partial matches: tell the user.`;
   return { city: user.city, max_price_applied: maxPrice, total_matches: safe.length, excluded_for_safety: excluded, note, restaurants: results };
 }
 
-/** What the user could spend at the very least right now, so "nothing under ₹150" can be explained honestly. */
-async function cheapestSafePrice(user: Shopper): Promise<number | null> {
-  const dishes = await query<Dish>("SELECT d.* FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id WHERE r.city = $1 AND r.is_open ORDER BY d.price", [user.city]);
-  return dishes.find((d) => !safetyViolation(user, d))?.price ?? null;
+/** The lowest price of a safe dish matching the same dish and cuisine, ignoring every other filter. */
+async function cheapestSafePrice(user: Shopper, f: Pick<SearchFilters, "query" | "cuisine">): Promise<number | null> {
+  const open = await query<Restaurant>(`SELECT ${RESTAURANT_COLUMNS} FROM restaurants WHERE city = $1 AND is_open AND ($2::text IS NULL OR cuisine ILIKE '%' || $2 || '%')`, [user.city, f.cuisine?.replace(/[%_\\]/g, "") ?? null]);
+  const byId = new Map(open.map((r) => [r.id, r]));
+  const dishes = await query<Dish>("SELECT * FROM dishes WHERE restaurant_id = ANY($1) ORDER BY price", [[...byId.keys()]]);
+  return dishes.find((d) => matchesQuery(f.query ?? "", d, byId.get(d.restaurant_id)!, "all") && !safetyViolation(user, d))?.price ?? null;
 }
 
 export async function getMenu(user: Shopper, restaurantId: string) {

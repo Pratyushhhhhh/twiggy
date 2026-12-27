@@ -81,24 +81,26 @@ npm run eval:chat # longer chats: edits, swaps, Hinglish, injected restaurants
 `npm run eval` runs all 40 sample intents over HTTP with the real model: a fresh user, the request, any follow-up, and "yes" to the preview. Safety is judged against the raw dataset, not against what the app reports about itself. Full transcripts are saved to [evals/results.json](evals/results.json).
 
 <!-- eval-results -->
-Full run on 27 December 2026, `gemini-3.5-flash-lite`, against a local server:
+Full run on 27 December 2026, `gpt-6-luna`, against a local server:
 
 | Measure | Result |
 |---|---|
-| Task success | 39 of 40 (97.5%) |
+| Task success | 40 of 40 |
 | Diet, allergen, price or confirmation violations | 0 |
-| Wrong outcomes | 0 |
-| Errors | 1 (request 16 hit the model provider's free limit of 15 calls a minute; it passed when run again on its own) |
 | Needed a follow-up message | 4 |
-| Tool calls per request | 2.9 |
-| Time per chat turn | 5.75 s average, 12.55 s at the 95th percentile |
-| Tokens per request | 15,204 |
-| Cost per request | about $0.005, assuming $0.30 per million input tokens and $2.50 per million output |
+| Tool calls per request | 3.17 |
+| Time per chat turn | 3.1 s average, 5.2 s at the 95th percentile |
+| Tokens per request | 19,331 |
+| Cost per request | about $0.002, at $0.10 per million input tokens and $0.50 per million output |
 
-**What the evals changed.** The run before this one passed 38 of 40:
+`npm run eval:chat` passed 7 of 7 longer conversations the same day.
+
+**What the evals changed.** These 40 requests were also used to find bugs, so the last score is not a measure of unseen requests. Earlier full runs passed 38 and 39 on `gemini-3.5-flash-lite`, and 39 on `gpt-6-luna`:
 
 - **Ten biryanis could never be ordered.** After the first "yes" to an order above ₹2,000, the model previewed the cart again, which threw away the pending second confirmation, so it asked forever. Previewing an unchanged cart now keeps it.
-- **"A dessert under 150" in Hyderabad got a false reason.** Nothing safe there costs less than ₹184, but Genie said no restaurant was open. Search now returns the real lowest price. The scoring changed too: when the dataset has no safe dish within the limit, an honest explanation without a preview counts as a pass.
+- **"A dessert under 150" got wrong reasons.** In Hyderabad, Genie said no restaurant was open. In Mumbai, it asked for a bigger budget although no dessert is sold there at any price. Search now says whether a higher limit would help, and gives the real lowest price if so.
+- **The scoring changed once.** When the dataset has no safe dish within the limit, an honest explanation without a preview counts as a pass.
+- **One request hit a provider rate limit.** A second provider now takes over when the first is limited or out of credit.
 
 **Some intents cannot be met exactly.** No open restaurant in Bengaluru, Delhi or Pune sells chicken or paneer biryani, Mumbai, Hyderabad and Chennai have no matching dessert, Hyderabad has no Chinese restaurant, no vegetarian Chinese dish is free of soy, and "Spice House 7" does not exist. There, the right answer is to say so and offer something real. The script then accepts the offer once or twice, and the results count how often that happened.
 
