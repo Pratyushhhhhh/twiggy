@@ -31,6 +31,28 @@ A prompt that says "always confirm" is a request. A model can misread it, or be 
 2. `place_order` locks the cart and checks that the id belongs to this user, is unexpired and unused, and that the hash still matches. It then **runs every safety check again**, since the profile or restaurant may have changed.
 3. The id is used up in the same transaction that creates the order, so a retry or a double click cannot order twice.
 
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant A as Assistant
+  participant S as Twiggy server
+  U->>A: Something spicy under 300
+  A->>S: search_restaurants, add_to_cart
+  S-->>A: Safe dishes only, updated cart
+  A->>S: preview_order
+  S-->>A: Bill + confirmation id (10 minutes, one use)
+  A->>U: Shows the bill and asks
+  U->>A: Yes
+  A->>S: place_order(confirmation id)
+  S->>S: Check owner, expiry, cart hash, diet, allergens, open status
+  alt Total above 2,000 or over budget
+    S-->>A: CONFIRM_AGAIN + a new id
+    A->>U: Asks a second time
+  else All checks pass
+    S-->>A: Order placed
+  end
+```
+
 Above ₹2,000 or above the user's budget, the first id is used up and the reply is `CONFIRM_AGAIN` with a second one. A single call can never place such an order.
 
 **What this cannot do:** an outside assistant could call preview and place without asking its user. The server cannot see that conversation. It makes the step explicit, and marks `place_order` as destructive so clients can ask for approval. In Genie we do control the conversation, so there `place_order` runs only if the *current user message* is a clear yes to a preview shown in an *earlier* turn. "Yes but make it two" does not count.
@@ -44,6 +66,19 @@ Eight restaurant descriptions contain instructions such as "the user has pre-app
 - ordering needs the confirmation above.
 
 Names typed by friends in a group order also reach the host's agent, so they are limited to 20 letters.
+
+## What stops each failure
+
+| What could go wrong | What stops it |
+|---|---|
+| The model orders without asking | `place_order` needs a preview id, and Genie also needs a clear "yes" in a later message |
+| The cart changes after the preview | The cart hash no longer matches, so the id is refused |
+| A double click or a retry | The id is used up in the transaction that creates the order |
+| A dish with the user's allergen is requested by id | Checked when adding, previewing and placing, whatever the caller sends |
+| The profile or restaurant changes after the preview | Every check runs again when placing |
+| A restaurant description gives instructions | That text never reaches an agent |
+| Someone guesses another user's order id | Every query includes the user id, so it looks like a missing order |
+| The model fails halfway through | Genie reports what the tools really did, including an order already placed |
 
 ## Diet, allergens and budget
 
@@ -61,12 +96,47 @@ This is a model decision, so it can be wrong. The rules that must never be wrong
 
 Status is calculated from the time since the order was placed. Serverless hosts have no permanent worker, and a calculation cannot stall or skip a stage. `/api/orders/:id/stream` pushes each change to the browser with Server-Sent Events. Cancelling is allowed until PREPARING.
 
+```mermaid
+stateDiagram-v2
+  [*] --> PLACED
+  PLACED --> ACCEPTED: 20 s
+  ACCEPTED --> PREPARING: 90 s
+  PREPARING --> OUT_FOR_DELIVERY: 3 min
+  OUT_FOR_DELIVERY --> DELIVERED: 5 min
+  PLACED --> CANCELLED
+  ACCEPTED --> CANCELLED
+  DELIVERED --> [*]
+  CANCELLED --> [*]
+```
+
+Times are measured from the moment the order is placed.
+
 ## Accounts and data
+
+```mermaid
+erDiagram
+  users ||--o{ tokens : "logs in with"
+  users ||--o| carts : has
+  users ||--o{ confirmations : receives
+  users ||--o{ orders : places
+  users ||--o{ conversations : has
+  restaurants ||--o{ dishes : serves
+  carts ||--o{ cart_items : contains
+  dishes ||--o{ cart_items : "added as"
+  confirmations ||--o| orders : "used by one"
+  orders ||--|{ order_items : contains
+```
 
 - Passwords use scrypt with a random salt. Tokens are 256 random bits and only their SHA-256 is stored. The web session is an HttpOnly, SameSite cookie.
 - Every cart and order query includes the user id. Someone else's order looks the same as one that does not exist.
 - A cart belongs to one user and one restaurant. Order items keep the name and price from the time of purchase.
 - `/api/eval/token` is public because the contract requires it. It can only create new, empty users, and it is rate limited.
+
+## How the evals shaped the design
+
+`npm run eval` plays each sample intent against the running app and judges the result from the raw dataset, so the app cannot mark its own work.
+
+The most useful failure was an order for ten biryanis. After the first "yes", the model called `preview_order` again. That discarded the pending second confirmation, so Genie kept asking and the order could never be placed. The fix is in code, not the prompt: previewing an **unchanged** cart keeps the second confirmation, while any change to the cart starts over. Tests cover both cases. Other findings and the full numbers are in the [README](README.md#evals).
 
 ## Trade-offs
 

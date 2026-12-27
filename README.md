@@ -1,18 +1,59 @@
 # Twiggy Genie
 
-Order food from any AI assistant. Twiggy Genie is a food delivery backend, a remote MCP server on top of it, and Genie, a web chat agent that uses the same MCP tools.
+**Order food by chatting, in English, Hindi or Hinglish, from the web or from any MCP-compatible AI assistant.** The rules that keep an order safe are enforced by the server, so they hold whichever AI is talking to it.
 
-- **Live app:** https://twiggy-eta-sepia.vercel.app
+- **Live app:** https://twiggy-eta-sepia.vercel.app (choose **Try it as a guest**, no sign-up needed)
 - **MCP endpoint:** `https://twiggy-eta-sepia.vercel.app/mcp` (Streamable HTTP, bearer token)
-- **How it works and why:** [ARCHITECTURE.md](ARCHITECTURE.md)
+- **Design and reasoning:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
-## Try it
+![Genie finds a spicy dish under 300 rupees, shows each tool call, and waits for a yes before ordering](docs/chat.png)
 
-Open the live app and choose **Try it as a guest**. Some things to say:
+<p>
+  <img src="docs/phone-chat.png" width="270" alt="Ordering in Hinglish on a phone, with the bill shown before the order is placed">
+  <img src="docs/phone-tracking.png" width="270" alt="Live order tracking on a phone, from placed to delivered">
+</p>
 
-- `Something spicy under 300 in 30 minutes`
-- `make it two`, then `swap it for something less spicy`
-- `Kuch chatpata khana hai`
+## What is in it
+
+1. **Commerce backend:** 120 restaurants, 3,000 dishes, search, carts, orders and a delivery simulator on Postgres.
+2. **MCP server:** 11 typed tools over that backend, with a separate token for each user.
+3. **Genie:** a streaming web agent that uses the same MCP tools and shows every call it makes.
+
+| Result | |
+|---|---|
+| Sample intents, end to end with a real model | **40 of 40**, 0 safety violations ([details and limits](#evals)) |
+| Longer conversations | **7 of 7** |
+| Automated tests | **93 passing** |
+| Cost and speed | about $0.002 per request, 3.1 s per chat turn |
+
+## Try it in two minutes
+
+| Say this | What to look for |
+|---|---|
+| `Something spicy under 300 in 30 minutes` | Tool calls appear live, then a bill. Nothing is ordered yet. |
+| `make it two` | If two would cost more than 300, a safety rule blocks it and Genie asks for a new limit |
+| `swap it for something less spicy` | The dish is replaced and a new bill is shown |
+| `yes` | The order is placed and tracking starts |
+| `something nice` (in a new chat) | One clarifying question instead of a guess |
+| `Kuch chatpata khana hai` | Ordering in Hinglish |
+
+The guest profile is vegetarian with a peanut allergy. Ask for `chicken biryani` to see the diet rule hold.
+
+## Where to find each requirement
+
+| Requirement | Where |
+|---|---|
+| **M1** Accounts, profile, per-user data | [lib/auth.ts](lib/auth.ts), [lib/schema.ts](lib/schema.ts) |
+| **M2** Search filters, delivery time, order lifecycle | [lib/commerce.ts](lib/commerce.ts), [lib/domain.ts](lib/domain.ts) |
+| **M3** MCP server and confirmation ids | [lib/mcp.ts](lib/mcp.ts), [app/mcp/route.ts](app/mcp/route.ts), [tests/mcp.test.ts](tests/mcp.test.ts) |
+| **M4** Multi-turn agent that asks, previews and waits for "yes" | [lib/agent/genie.ts](lib/agent/genie.ts), [lib/agent/language.ts](lib/agent/language.ts) |
+| **M5** Guardrails in code | `safetyViolation` in [lib/domain.ts](lib/domain.ts), enforced in [lib/commerce.ts](lib/commerce.ts) |
+| **M6** Evals | [evals/run.ts](evals/run.ts), [evals/results.json](evals/results.json) |
+| **G1** Streaming with a readable tool trace | [components/Message.tsx](components/Message.tsx) |
+| **G2** "Your usual" from past orders | the `get_usual` tool |
+| **G3** Live tracking pushed into the chat (SSE) | [app/api/orders/[id]/stream/route.ts](app/api/orders/%5Bid%5D/stream/route.ts) |
+
+**Bonus features:** voice in and out (in browsers with speech support, such as Chrome), Hindi and Hinglish, group orders from a shared link, and suggestions that change with the time of day.
 
 ## Get a test token
 
@@ -26,7 +67,7 @@ Each call creates a new user with that profile. `diet` is `veg`, `jain`, `eggeta
 
 ## Connect an MCP client
 
-**MCP Inspector:** run `npx @modelcontextprotocol/inspector`, choose Streamable HTTP, enter `https://twiggy-eta-sepia.vercel.app/mcp`, and add the header `Authorization: Bearer <token>`.
+**MCP Inspector** (tested against the live server): run `npx @modelcontextprotocol/inspector`, choose Streamable HTTP, enter `https://twiggy-eta-sepia.vercel.app/mcp`, and add the header `Authorization: Bearer <token>`.
 
 **Cursor** (`.cursor/mcp.json`):
 
@@ -52,29 +93,6 @@ Each call creates a new user with that profile. `diet` is `veg`, `jain`, `eggeta
 | `place_order` | Needs that `confirmation_id`. Replies `CONFIRM_AGAIN` above ₹2,000 or above the user's budget |
 | `track_order`, `cancel_order` | Live status; cancelling works until the kitchen starts |
 | `get_profile`, `get_usual` | The user's constraints, and what they order most |
-
-## Run it locally
-
-Needs Node 20.9 or later. No database install: `npm run dev` uses an embedded Postgres (PGlite) that seeds itself, and never touches the deployed database. Set `DEV_DATABASE_URL` to use another one.
-
-```bash
-npm install
-cp .env.example .env.local   # add an LLM key for Genie; the MCP server works without one
-npm run dev
-```
-
-```bash
-npm test          # rules, MCP server and chat guards
-npm run smoke     # official MCP client against a running server (BASE_URL to change target)
-npm run eval      # the sample intents, end to end (needs an LLM key)
-npm run eval:chat # longer chats: edits, swaps, Hinglish, injected restaurants
-```
-
-## Deploy
-
-1. Create a Neon Postgres database and copy the pooled connection string.
-2. Import this repository in Vercel and set `DATABASE_URL`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` and optionally the `LLM_FALLBACK_*` values from [.env.example](.env.example).
-3. Deploy. The build creates the tables and loads the dataset, and is safe to repeat.
 
 ## Evals
 
@@ -111,3 +129,42 @@ Full run on 27 December 2026, `gpt-6-luna`, against a local server:
 - **Delivery time** is prep time plus 2.5 minutes per km in a straight line. Areas are approximate points, not geocoded addresses.
 - **Simulated deliveries take five minutes** (`SIM_SPEED` changes this), while the ETA shown is the realistic one.
 - **Allergies outside the dataset's seven labels**, such as fish, can only be matched by dish name. The preview says so.
+
+## Run it locally
+
+Needs Node 20.9 or later. No database install: `npm run dev` uses an embedded Postgres (PGlite) that seeds itself, and never touches the deployed database. Set `DEV_DATABASE_URL` to use another one.
+
+```bash
+npm install
+cp .env.example .env.local   # add an LLM key for Genie; the MCP server works without one
+npm run dev
+```
+
+```bash
+npm test          # rules, MCP server and chat guards
+npm run smoke     # official MCP client against a running server (BASE_URL to change target)
+npm run eval      # the sample intents, end to end (needs an LLM key)
+npm run eval:chat # longer chats: edits, swaps, Hinglish, injected restaurants
+```
+
+```text
+app/          pages, REST API and the /mcp endpoint
+components/   web interface
+lib/          commerce, safety rules, MCP tools, auth
+lib/agent/    Genie: loop, language checks, model client
+evals/        sample intents and longer conversations
+tests/        rules, MCP server and chat guards
+data/         the provided dataset
+```
+
+## Deploy
+
+1. Create a Neon Postgres database and copy the pooled connection string.
+2. Import this repository in Vercel and set `DATABASE_URL`, `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` and optionally the `LLM_FALLBACK_*` values from [.env.example](.env.example).
+3. Deploy. The build creates the tables and loads the dataset, and is safe to repeat.
+
+## Use of AI tools
+
+This project was built with **Claude (Anthropic)** as an AI coding assistant. Claude wrote much of the code, tests and documentation, working from my direction. I set the goals, chose the services, tried the app myself and reported the problems I found. Three changes came directly from that: New chat clears the cart, speech is sent once instead of several times, and Genie asks for the amount when the budget changes.
+
+Claude is not part of the running app. Genie uses the OpenAI model named under [Evals](#evals), with a Gemini model as fallback.
