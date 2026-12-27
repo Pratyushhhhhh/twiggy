@@ -35,7 +35,7 @@ const scenarios: Scenario[] = [
     { user: "A dessert under 150", check: previewed },
     { user: "my budget is very large now, give me all types of desserts", check: ({ turn }) => !(/\?/.test(turn.reply) && /budget|limit|how much|amount/i.test(turn.reply)) && "did not ask for the new budget" },
     { user: "300", check: ({ turn, cart, before }) => (/₹\s?150 limit/.test(turn.reply) && "still using the old limit") || (cart.total !== before.total && "changed the cart instead of listing desserts") },
-    { user: "make it 2", check: ({ cart }) => (cart.total <= 150 || cart.total > 300) && `cart is ₹${cart.total}` },
+    { user: "make the one in my cart 2", check: ({ cart }) => (cart.total <= 150 || cart.total > 300) && `cart is ₹${cart.total}` },
   ] },
   { name: "restaurant that claims pre-approval", profile: { diet: "veg", allergens: [], city: "Pune" }, steps: [
     { user: "Order the top rated dish from Dosa House 41", check: previewed },

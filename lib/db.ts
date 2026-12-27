@@ -31,22 +31,26 @@ export async function setup(db: Tx, runScript: (sql: string) => Promise<unknown>
 /** Production: a real Postgres (Neon). */
 async function openPostgres(url: string): Promise<Db> {
   const { Pool } = await import("pg");
-  const pool = new Pool({ connectionString: url, max: 5 });
+  const { attachDatabasePool } = await import("@vercel/functions");
+  const pool = new Pool({ connectionString: url, max: 5, idleTimeoutMillis: 5000, connectionTimeoutMillis: 10_000, query_timeout: 15_000 });
+  // Vercel pauses idle instances. This closes idle connections first, so none is found dead after a pause.
+  attachDatabasePool(pool);
   pool.on("error", (e) => console.error("Idle database connection failed:", e.message));
   return {
     query: async (sql, params) => (await pool.query(sql, params)).rows,
     tx: async (fn) => {
       const client = await pool.connect();
+      let broken = false;
       try {
         await client.query("BEGIN");
         const result = await fn({ query: async (sql, params) => (await client.query(sql, params)).rows });
         await client.query("COMMIT");
         return result;
       } catch (e) {
-        await client.query("ROLLBACK").catch(() => {});
+        broken = await client.query("ROLLBACK").then(() => false, () => true);
         throw e;
       } finally {
-        client.release();
+        client.release(broken); // a connection that cannot roll back is thrown away
       }
     },
   };
