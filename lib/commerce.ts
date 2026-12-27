@@ -219,6 +219,15 @@ async function changeItem(user: Shopper, input: { dish_id: string; quantity: num
 export const addToCart = (user: Shopper, i: { dish_id: string; quantity: number; replace_cart?: boolean; added_by?: string }) => changeItem(user, { ...i, mode: "add" });
 export const setCartQuantity = (user: Shopper, i: { dish_id: string; quantity: number; added_by?: string }) => changeItem(user, { ...i, mode: "set" });
 
+/** Empties the cart and ends any shared link to it. */
+export async function clearCart(user: Shopper) {
+  await tx(async (db) => {
+    await readCart(db, user.id, true); // waits for an edit or order in progress
+    await db.query("DELETE FROM cart_items WHERE user_id = $1", [user.id]);
+    await db.query("UPDATE carts SET restaurant_id = NULL, share_code = NULL WHERE user_id = $1", [user.id]);
+  });
+}
+
 // ---------- Preview and place ----------
 
 /** Fingerprint of exactly what the user was shown. Any change makes the confirmation id useless. */

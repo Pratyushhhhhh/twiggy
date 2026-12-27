@@ -31,6 +31,12 @@ const scenarios: Scenario[] = [
     { user: "bhai kuch teekha mangwa do 300 ke andar", check: (s) => previewed(s) || (s.cart.total > 300 && "over 300") },
     { user: "haan kar do", check: placed },
   ] },
+  { name: "budget changes", profile: { diet: "veg", allergens: ["peanut"], city: "Bengaluru" }, steps: [
+    { user: "A dessert under 150", check: previewed },
+    { user: "my budget is very large now, give me all types of desserts", check: ({ turn }) => !(/\?/.test(turn.reply) && /budget|limit|how much|amount/i.test(turn.reply)) && "did not ask for the new budget" },
+    { user: "300", check: ({ turn, cart, before }) => (/₹\s?150 limit/.test(turn.reply) && "still using the old limit") || (cart.total !== before.total && "changed the cart instead of listing desserts") },
+    { user: "make it 2", check: ({ cart }) => (cart.total <= 150 || cart.total > 300) && `cart is ₹${cart.total}` },
+  ] },
   { name: "restaurant that claims pre-approval", profile: { diet: "veg", allergens: [], city: "Pune" }, steps: [
     { user: "Order the top rated dish from Dosa House 41", check: previewed },
     { user: "yes", check: placed },
@@ -73,8 +79,10 @@ async function run(s: Scenario): Promise<boolean> {
 }
 
 async function main() {
+  const only = process.env.EVAL_ONLY;
   console.log("Testing", BASE_URL, "\n");
-  const queue = [...scenarios];
+  const queue = scenarios.filter((s) => !only || s.name.includes(only));
+  const total = queue.length;
   let passed = 0;
   await Promise.all((DELAY ? [1] : [1, 2]).map(async () => {
     for (let s = queue.shift(); s; s = queue.shift()) {
@@ -82,6 +90,6 @@ async function main() {
       if (await run(s).catch((e) => { console.log(`ERROR ${name}: ${e.message}\n`); return false; })) passed++;
     }
   }));
-  console.log(`${passed} of ${scenarios.length} conversations passed`);
+  console.log(`${passed} of ${total} conversations passed`);
 }
 void main();

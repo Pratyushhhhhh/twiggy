@@ -1,7 +1,7 @@
 /** Genie with a scripted model: proves the chat guards hold even when the model misbehaves. */
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { chat, type GenieEvent } from "@/lib/agent/genie";
+import { chat, latestChat, startNewChat, type GenieEvent } from "@/lib/agent/genie";
 import { isClearYes, NOTHING_STATED, readConstraints } from "@/lib/agent/language";
 import type { User } from "@/lib/auth";
 import { listOrders, viewCart } from "@/lib/commerce";
@@ -25,13 +25,26 @@ describe("reading the user's words", () => {
     ["200 rupaye se kam", 200],
     ["biryani for two", null],
   ])("price limit: %s", (t, cap) => expect(read(t).hardCap).toBe(cap));
+  const at150 = { ...NOTHING_STATED, hardCap: 150 };
+  it.each([
+    ["my budget now is 300", 300], ["budget is 1,200 now", 1200], ["raise the limit to 500", 500], ["increase it to ₹400", 400],
+    ["increase my budget from 150 to 300", 300], ["300 ka budget hai", 300], ["my budget is 2k", 2000], ["300", 300], ["ok 300 rupees", 300],
+    ["no limit", null], ["budget is not an issue", null], ["make it two", 150], ["deliver in 60 minutes", 150], ["don't change my budget", 150],
+  ])("changes a ₹150 limit: %s", (t, cap) => expect(readConstraints(t, at150)).toMatchObject({ hardCap: cap, budgetUnclear: false }));
+  it.each(["my budget is very large now give me all types of desserts", "my budget is improved", "increase my budget", "raise the limit", "budget badha do"])(
+    "a new budget without an amount is a question to ask: %s", (t) => {
+      const s = readConstraints(t, at150);
+      expect(s).toMatchObject({ hardCap: 150, budgetUnclear: true });
+      expect(readConstraints("maybe 400", s)).toMatchObject({ hardCap: 400, budgetUnclear: false });
+      expect(readConstraints("no limit", s)).toMatchObject({ hardCap: null, budgetUnclear: false });
+    });
   it("reads diet, and only tightens", () => {
     expect(read("light jain lunch").diet).toBe("jain");
     expect(read("non-vegetarian food").diet).toBeNull();
     expect(readConstraints("I'm vegetarian", { ...NOTHING_STATED, diet: "jain" }).diet).toBe("jain");
   });
   it.each(["yes", "Yes, place the order", "ok go ahead", "haan kar do", "हाँ"])("is a yes: %s", (t) => expect(isClearYes(t)).toBe(true));
-  it.each(["yes but make it two", "no", "yes?", "not yet", "ok add a dosa", "make it two", "haan lekin do kar do"])("is not a yes: %s", (t) => expect(isClearYes(t)).toBe(false));
+  it.each(["yes but make it two", "no", "yes?", "not yet", "ok my budget is 300", "ok add a dosa", "make it two", "haan lekin do kar do"])("is not a yes: %s", (t) => expect(isClearYes(t)).toBe(false));
 });
 
 describe("chat guards", () => {
@@ -88,6 +101,29 @@ describe("chat guards", () => {
     expect(first.reply).toMatch(/Shall I place this order/);
     const second = await say("yes", [place, { fail: true }], first.id);
     expect(second.reply).toMatch(/is placed/);
+    expect(await listOrders(user)).toHaveLength(1);
+  });
+  it("lets the user raise a limit they set earlier", async () => {
+    const { id, errors } = await say("a dosa under 150", [add]);
+    expect(errors).toEqual(["OVER_STATED_LIMIT"]);
+    expect((await say("my budget now is 400", [add, preview], id)).errors).toEqual([]);
+    expect((await viewCart(user)).items).toHaveLength(1);
+  });
+  it("asks for the amount when the budget changed, without calling the model", async () => {
+    const { id } = await say("a dosa under 150", [add]);
+    const asked = await say("my budget is improved", [preview], id);
+    expect(asked.reply).toMatch(/new budget.*₹150/);
+    expect(script).toHaveLength(1);
+    expect((await say("400", [add, preview], id)).errors).toEqual([]);
+  });
+  it("a new chat empties the cart, forgets old limits and keeps placed orders", async () => {
+    const old = await say("a dosa", [add, preview]);
+    await say("yes", [place], old.id);
+    await say("another dosa under 400", [add, preview], old.id);
+    const { conversation_id } = await startNewChat(user);
+    expect((await viewCart(user)).items).toEqual([]);
+    expect(await latestChat(user)).toEqual({ conversation_id, messages: [] });
+    expect((await say("yes", [place], conversation_id)).errors).toEqual(["NEEDS_USER_YES"]);
     expect(await listOrders(user)).toHaveLength(1);
   });
   it("needs two separate yes messages above 2000", async () => {

@@ -39,9 +39,11 @@ async function open(messages: Message[], tools: ToolSpec[]) {
       if (res instanceof Response && res.ok && res.body) return { body: res.body, model: p.model };
 
       const status = res instanceof Response ? res.status : 0;
-      console.error(`LLM ${p.model} failed:`, status, res instanceof Response ? (await res.text()).slice(0, 500) : res.message);
+      const detail = res instanceof Response ? await res.text() : res.message;
+      console.error(`LLM ${p.model} failed:`, status, detail.slice(0, 500));
       if (status && status !== 429 && status < 500) break; // our request or key is wrong: retrying will not help
-      const wait = res instanceof Response ? Number(res.headers.get("retry-after")) : 0;
+      // Gemini puts the wait in the body. A used-up quota means a long wait, so move on to the fallback at once.
+      const wait = Number((res instanceof Response && res.headers.get("retry-after")) || /"retryDelay":\s*"([\d.]+)s"/.exec(detail)?.[1] || 0);
       if (wait > 10) break;
       if (attempt < 2) await sleep(wait ? wait * 1000 : 1000 * 2 ** attempt);
     }

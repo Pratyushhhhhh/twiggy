@@ -29,7 +29,8 @@ export function GenieApp({ me, onProfileChange, onLogout }: { me: Me; onProfileC
   const closeCart = useCallback(() => setCartOpen(false), []);
   const bottom = useRef<HTMLDivElement>(null);
   const log = useRef<HTMLDivElement>(null);
-  const voice = useVoice((text) => { setSpeakReplies(true); void ask(text, true); });
+  const sending = useRef(false); // a ref, because voice callbacks hold an old copy of `busy`
+  const voice = useVoice(setInput, (text) => { setSpeakReplies(true); void ask(text, true); });
 
   const refresh = useCallback(async () => {
     const [c, o] = await Promise.all([api<Cart>("/api/cart"), api<{ orders: Order[] }>("/api/orders")]);
@@ -82,7 +83,8 @@ export function GenieApp({ me, onProfileChange, onLogout }: { me: Me; onProfileC
   }, [orderId, finished]);
 
   async function ask(text: string, aloud = speakReplies) {
-    if (!text.trim() || busy) return;
+    if (!text.trim() || sending.current) return;
+    sending.current = true;
     setBusy(true);
     setCartOpen(false);
     setInput("");
@@ -115,12 +117,26 @@ export function GenieApp({ me, onProfileChange, onLogout }: { me: Me; onProfileC
     } catch (e) {
       update((m) => ({ ...m, text: `${m.text}${m.text ? "\n" : ""}${(e as Error).message}` }));
     } finally {
+      sending.current = false;
       setBusy(false);
       void refresh().catch(() => {});
     }
   }
 
-  const newChat = () => { setEntries([]); setConversation(undefined); };
+  async function newChat() {
+    setBusy(true);
+    try {
+      const { conversation_id } = await api<{ conversation_id: string }>("/api/chat", "DELETE");
+      setEntries([]);
+      setInput("");
+      setConversation(conversation_id);
+      await refresh();
+    } catch (e) {
+      setEntries((all) => [...all, { role: "status", text: (e as Error).message }]);
+    } finally {
+      setBusy(false);
+    }
+  }
   const count = cart?.items.reduce((n, i) => n + i.quantity, 0) ?? 0;
   const logout = () => void api("/api/auth/logout", "POST").then(onLogout);
 

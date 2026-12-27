@@ -5,7 +5,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { User } from "../auth";
-import { viewCart, type CartView, type Shopper } from "../commerce";
+import { clearCart, viewCart, type CartView, type Shopper } from "../commerce";
 import { query } from "../db";
 import { TwiggyError } from "../errors";
 import { createMcpServer } from "../mcp";
@@ -52,6 +52,7 @@ ORDERING
 4. place_order only after the user says yes to that preview. If the user asks for a change, change the cart and preview again.
 - CONFIRM_AGAIN means nothing was placed. Tell the user the total and why, and ask once more.
 
+BUDGET: only the limit shown under THE USER is in force; earlier limits in the chat are out of date. If a dish is over it, say by how much and ask what the new limit should be. Once the user gives one, carry on with what they wanted.
 EDITS: "make it two" = update_cart_item quantity 2. "Swap X for something less spicy" = find a dish with a lower spice_level (get_menu of the same restaurant), set X to 0, add the new dish, preview again.
 USUAL ORDER: get_usual. ORDER STATUS: track_order.
 
@@ -76,10 +77,19 @@ async function loadConversation(user: User, id?: string): Promise<Conversation> 
   return { ...row, state: { ...NEW_STATE, ...row.state } };
 }
 
+async function saveConversation(convo: Conversation, messages: Message[]) {
+  await query("UPDATE conversations SET messages = $2::jsonb, state = $3::jsonb, updated_at = now() WHERE id = $1", [convo.id, JSON.stringify(messages), JSON.stringify(convo.state)]);
+}
+
 /** Keeps the last few turns, always starting at a user message so tool calls stay paired with results. */
 function recent(messages: Message[]): Message[] {
   const starts = messages.flatMap((m, i) => (m.role === "user" ? [i] : []));
   return messages.slice(starts.at(-HISTORY_TURNS) ?? 0);
+}
+
+export async function startNewChat(user: User) {
+  await clearCart(user);
+  return { conversation_id: (await loadConversation(user)).id };
 }
 
 /** The chat as the UI shows it after a reload. */
@@ -102,6 +112,17 @@ function summaryWithoutModel(name: string, ok: boolean, r: Record<string, unknow
   return "I was interrupted before I could finish. No order was placed by this message. Please say that again.";
 }
 
+const BUDGET_ANSWERED = `
+
+THIS MESSAGE only answers your question about the budget. Now do what the user asked for just before that question, within the new limit. If they asked to see options, search and list them by name and price, and leave the cart alone. Never change a quantity they did not ask to change.`;
+
+/** Asked by code, because models tend to guess an amount and carry on. */
+function askForBudget(text: string, current: number | null): string {
+  if (/[\u0900-\u097F]/.test(text)) return `ठीक है। नया बजट कितने रुपये है?${current ? ` अभी मैं ₹${current} तक ही देख रहा हूँ।` : ""}`;
+  if (/\b(?:hai|kar|karo|kardo|do|mera|badh\w*|zyada|jyada|bada|ab|bhai)\b/i.test(text)) return `Theek hai! Naya budget kitna hai, rupees mein?${current ? ` Abhi limit ₹${current} hai.` : ""}`;
+  return `Sure. What is your new budget, in rupees?${current ? ` Right now I am keeping to ₹${current}.` : ""}`;
+}
+
 /** Keeps only the JSON Schema keywords every provider accepts. */
 function simplifySchema(schema: unknown): unknown {
   if (Array.isArray(schema)) return schema.map(simplifySchema);
@@ -114,7 +135,15 @@ export async function chat(user: User, text: string, conversationId: string | un
   const convo = await loadConversation(user, conversationId);
   const { state } = convo;
   state.turn++;
+  const answersBudget = state.stated.budgetUnclear;
   state.stated = readConstraints(text, state.stated);
+
+  if (state.stated.budgetUnclear) {
+    const reply = askForBudget(text, state.stated.hardCap ?? user.budget);
+    send({ type: "text", delta: reply });
+    await saveConversation(convo, [...convo.messages, { role: "user", content: text }, { role: "assistant", content: reply }]);
+    return send({ type: "done", conversation_id: convo.id, usage: { input: 0, output: 0 }, tool_calls: 0, model: "none" });
+  }
 
   // Limits the user states in chat are enforced by the server, not just mentioned to the model.
   const shopper: Shopper = {
@@ -131,7 +160,7 @@ export async function chat(user: User, text: string, conversationId: string | un
     type: "function", function: { name: t.name, description: t.description, parameters: simplifySchema(t.inputSchema) },
   }));
 
-  const system: Message = { role: "system", content: systemPrompt(shopper, await viewCart(shopper), state) };
+  const system: Message = { role: "system", content: systemPrompt(shopper, await viewCart(shopper), state) + (answersBudget ? BUDGET_ANSWERED : "") };
   const messages = [...convo.messages, { role: "user", content: text } as Message];
   const usage: Usage = { input: 0, output: 0 };
   let toolCount = 0;
@@ -166,7 +195,7 @@ export async function chat(user: User, text: string, conversationId: string | un
     if (error?.code === "CONFIRM_AGAIN") state.pending = { confirmationId: error.confirmation_id!, turn: state.turn, secondYesFor: error.total };
     else if (name === "place_order") {
       state.pending = null;
-      if (!res.isError) state.stated = { ...state.stated, diet: null, hardCap: null }; // the next order starts fresh; allergies stay
+      if (!res.isError) state.stated = { ...state.stated, diet: null, hardCap: null, budgetUnclear: false }; // the next order starts fresh; allergies stay
     }
     if ((name === "add_to_cart" || name === "update_cart_item") && !res.isError) state.pending = null;
     return { ok: !res.isError, result };
@@ -208,7 +237,7 @@ export async function chat(user: User, text: string, conversationId: string | un
         messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
       }
     }
-    await query("UPDATE conversations SET messages = $2::jsonb, state = $3::jsonb, updated_at = now() WHERE id = $1", [convo.id, JSON.stringify(messages), JSON.stringify(state)]);
+    await saveConversation(convo, messages);
     send({ type: "done", conversation_id: convo.id, usage, tool_calls: toolCount, model });
   } finally {
     await mcp.close();

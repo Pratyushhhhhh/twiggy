@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /** Speech in and out with the browser's own engine, so no audio passes through our server. */
-export function useVoice(onHeard: (text: string) => void) {
+export function useVoice(onPartial: (text: string) => void, onHeard: (text: string) => void) {
   const [supported, setSupported] = useState(false);
   const [listening, setListening] = useState(false);
   const recognition = useRef<any>(null);
@@ -15,8 +15,19 @@ export function useVoice(onHeard: (text: string) => void) {
     const Engine = (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition;
     const r = (recognition.current = new Engine());
     r.lang = "en-IN"; // Indian English also handles Hinglish well
-    r.onresult = (e: any) => onHeard(e.results[0][0].transcript);
-    r.onend = r.onerror = () => setListening(false);
+    r.interimResults = true;
+    // Phones report a growing guess ("order", "order me", ...). Show it, but send only once, at the end.
+    let heard = "";
+    r.onresult = (e: any) => {
+      heard = e.results[e.results.length - 1][0].transcript;
+      onPartial(heard);
+    };
+    r.onend = () => {
+      setListening(false);
+      const text = heard.trim();
+      heard = "";
+      if (text) onHeard(text);
+    };
     r.start();
     setListening(true);
   }
