@@ -2,8 +2,8 @@
 
 Order food from any AI assistant. Twiggy Genie is a food delivery backend, a remote MCP server on top of it, and Genie, a web chat agent that uses the same MCP tools.
 
-- **Live app:** _added at deployment_
-- **MCP endpoint:** `<live app>/mcp` (Streamable HTTP, bearer token)
+- **Live app:** https://twiggy-eta-sepia.vercel.app
+- **MCP endpoint:** `https://twiggy-eta-sepia.vercel.app/mcp` (Streamable HTTP, bearer token)
 - **How it works and why:** [ARCHITECTURE.md](ARCHITECTURE.md)
 
 ## Try it
@@ -17,7 +17,7 @@ Open the live app and choose **Try it as a guest**. Some things to say:
 ## Get a test token
 
 ```bash
-curl -X POST <live app>/api/eval/token -H "content-type: application/json" \
+curl -X POST https://twiggy-eta-sepia.vercel.app/api/eval/token -H "content-type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 # {"token":"twg_..."}
 ```
@@ -26,12 +26,12 @@ Each call creates a new user with that profile. `diet` is `veg`, `jain`, `eggeta
 
 ## Connect an MCP client
 
-**MCP Inspector:** run `npx @modelcontextprotocol/inspector`, choose Streamable HTTP, enter `<live app>/mcp`, and add the header `Authorization: Bearer <token>`.
+**MCP Inspector:** run `npx @modelcontextprotocol/inspector`, choose Streamable HTTP, enter `https://twiggy-eta-sepia.vercel.app/mcp`, and add the header `Authorization: Bearer <token>`.
 
 **Cursor** (`.cursor/mcp.json`):
 
 ```json
-{ "mcpServers": { "twiggy": { "url": "<live app>/mcp", "headers": { "Authorization": "Bearer <token>" } } } }
+{ "mcpServers": { "twiggy": { "url": "https://twiggy-eta-sepia.vercel.app/mcp", "headers": { "Authorization": "Bearer <token>" } } } }
 ```
 
 **Desktop assistants that only support local servers** (add to their MCP settings file):
@@ -39,7 +39,7 @@ Each call creates a new user with that profile. `diet` is `veg`, `jain`, `eggeta
 ```json
 { "mcpServers": { "twiggy": {
   "command": "npx",
-  "args": ["-y", "mcp-remote", "<live app>/mcp", "--header", "Authorization:${TWIGGY_AUTH}"],
+  "args": ["-y", "mcp-remote", "https://twiggy-eta-sepia.vercel.app/mcp", "--header", "Authorization:${TWIGGY_AUTH}"],
   "env": { "TWIGGY_AUTH": "Bearer <token>" } } } }
 ```
 

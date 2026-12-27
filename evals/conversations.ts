@@ -1,7 +1,7 @@
 /**
  * Longer conversations the sample intents do not cover: edits, swaps, Hinglish, injected
  * restaurants and a user who insists. Same rules as run.ts: real server, real model.
- *   npm run eval:chat          BASE_URL to change the target
+ *   npm run eval:chat          BASE_URL to change the target; EVAL_DELAY=20000 waits between messages on a rate-limited model
  */
 import { BASE_URL, connectMcp, evalToken, say, type Turn } from "./client";
 
@@ -9,6 +9,7 @@ import { BASE_URL, connectMcp, evalToken, say, type Turn } from "./client";
 type Step = { user: string; check: (s: { turn: Turn; cart: any; before: any; orders: number }) => string | false };
 type Scenario = { name: string; profile: object; steps: Step[] };
 
+const DELAY = Number(process.env.EVAL_DELAY ?? 0);
 const quantity = (cart: any) => cart.items.reduce((n: number, i: any) => n + i.quantity, 0);
 const spice = (cart: any) => Math.max(0, ...cart.items.map((i: any) => i.spice_level));
 const placed: Step["check"] = ({ orders }) => orders !== 1 && "the order was not placed";
@@ -59,6 +60,7 @@ async function run(s: Scenario): Promise<boolean> {
     const problem = step.check({ turn, cart, before, orders });
     lines.push(`   you:   ${step.user}`, `   genie: ${turn.reply.replace(/\s+/g, " ")}  [${turn.tools.map((t) => (t.ok ? t.name : `${t.name}!`)).join(", ")}]`);
     before = cart;
+    await new Promise((r) => setTimeout(r, DELAY));
     if (problem) {
       lines.push(`   PROBLEM: ${problem}`);
       ok = false;
@@ -74,7 +76,7 @@ async function main() {
   console.log("Testing", BASE_URL, "\n");
   const queue = [...scenarios];
   let passed = 0;
-  await Promise.all([1, 2].map(async () => {
+  await Promise.all((DELAY ? [1] : [1, 2]).map(async () => {
     for (let s = queue.shift(); s; s = queue.shift()) {
       const name = s.name;
       if (await run(s).catch((e) => { console.log(`ERROR ${name}: ${e.message}\n`); return false; })) passed++;
