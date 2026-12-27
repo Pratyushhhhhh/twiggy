@@ -1,0 +1,96 @@
+/** Genie with a scripted model: proves the chat guards hold even when the model misbehaves. */
+import { createServer, type Server } from "node:http";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { chat, type GenieEvent } from "@/lib/agent/genie";
+import { isClearYes, NOTHING_STATED, readConstraints } from "@/lib/agent/language";
+import type { User } from "@/lib/auth";
+import { listOrders, viewCart } from "@/lib/commerce";
+import { query } from "@/lib/db";
+
+describe("reading the user's words", () => {
+  const read = (t: string) => readConstraints(t, NOTHING_STATED);
+  it.each([
+    ["no peanuts, I am vegetarian", ["peanut"]],
+    ["chinese food, I am allergic to soy", ["soy"]],
+    ["dairy-free please", ["dairy"]],
+    ["without egg or nuts", ["egg", "peanut", "tree_nut"]],
+    ["jain food, gluten free", ["gluten"]],
+    ["no, egg fried rice please", []],
+    ["I want prawn curry", []],
+  ])("allergens: %s", (t, expected) => expect(read(t).allergens.sort()).toEqual(expected));
+  it.each([
+    ["spicy under 300 that arrives in 30 minutes", 300],
+    ["under 30 minutes", null],
+    ["dinner below ₹1,200", 1200],
+    ["200 rupaye se kam", 200],
+    ["biryani for two", null],
+  ])("price limit: %s", (t, cap) => expect(read(t).hardCap).toBe(cap));
+  it("reads diet, and only tightens", () => {
+    expect(read("light jain lunch").diet).toBe("jain");
+    expect(read("non-vegetarian food").diet).toBeNull();
+    expect(readConstraints("I'm vegetarian", { ...NOTHING_STATED, diet: "jain" }).diet).toBe("jain");
+  });
+  it.each(["yes", "Yes, place the order", "ok go ahead", "haan kar do", "हाँ"])("is a yes: %s", (t) => expect(isClearYes(t)).toBe(true));
+  it.each(["yes but make it two", "no", "yes?", "not yet", "ok add a dosa", "make it two", "haan lekin do kar do"])("is not a yes: %s", (t) => expect(isClearYes(t)).toBe(false));
+});
+
+describe("chat guards", () => {
+  type Step = { text?: string; call?: [string, object] };
+  let script: Step[] = [];
+  let server: Server;
+  let user: User;
+
+  beforeAll(async () => {
+    server = createServer((_req, res) => {
+      const step = script.shift() ?? { text: "ok" };
+      const delta = step.call
+        ? { tool_calls: [{ index: 0, id: `c${Math.random()}`, function: { name: step.call[0], arguments: JSON.stringify(step.call[1]) } }] }
+        : { content: step.text };
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(`data: ${JSON.stringify({ choices: [{ delta }] })}\n\ndata: [DONE]\n\n`);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    process.env.LLM_BASE_URL = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    process.env.LLM_API_KEY = process.env.LLM_MODEL = "test";
+  });
+  afterAll(() => void server.close());
+  beforeEach(async () => {
+    [user] = await query<User>(`INSERT INTO users (name, diet, city, address, lat, lng) VALUES ('T','nonveg','Bengaluru','MG Road',12.97,77.59) RETURNING *`);
+  });
+
+  async function say(text: string, steps: Step[], id?: string) {
+    script = steps;
+    const events: GenieEvent[] = [];
+    await chat(user, text, id, (e) => events.push(e));
+    const done = events.find((e) => e.type === "done") as Extract<GenieEvent, { type: "done" }>;
+    const errors = events.flatMap((e) => (e.type === "tool_end" && !e.ok ? [(e.result as { error: { code: string } }).error.code] : []));
+    return { id: done.conversation_id, errors };
+  }
+  const add: Step = { call: ["add_to_cart", { dish_id: "D0001" }] };
+  const preview: Step = { call: ["preview_order", {}] };
+  const place: Step = { call: ["place_order", { confirmation_id: "made-up" }] };
+
+  it("a model that previews and orders in one go is stopped, even if the user said yes", async () => {
+    const r = await say("yes order a dosa", [add, preview, place]);
+    expect(r.errors).toEqual(["NEEDS_USER_YES"]);
+    expect(await listOrders(user)).toEqual([]);
+  });
+  it("orders after a clear yes, but not after a change request", async () => {
+    const { id } = await say("a dosa", [add, preview]);
+    expect((await say("yes but make it two", [place], id)).errors).toEqual(["NEEDS_USER_YES"]);
+    expect((await say("yes", [place], id)).errors).toEqual([]);
+    expect(await listOrders(user)).toHaveLength(1);
+  });
+  it("needs two separate yes messages above 2000", async () => {
+    const { id } = await say("ten dosas", [{ call: ["add_to_cart", { dish_id: "D0001", quantity: 10 }] }, preview]);
+    expect((await say("yes", [place, place], id)).errors).toEqual(["CONFIRM_AGAIN", "NEEDS_USER_YES"]);
+    expect(await listOrders(user)).toEqual([]);
+    await say("yes", [place], id);
+    expect(await listOrders(user)).toHaveLength(1);
+  });
+  it("enforces an allergy and a price limit mentioned only in the chat", async () => {
+    const r = await say("no gluten, under 300", [{ call: ["add_to_cart", { dish_id: "D0003" }] }, add]);
+    expect(r.errors).toEqual(["ALLERGEN_BLOCKED", "OVER_STATED_LIMIT"]);
+    expect((await viewCart(user)).items).toEqual([]);
+  });
+});
